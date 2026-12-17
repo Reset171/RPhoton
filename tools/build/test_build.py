@@ -1,0 +1,113 @@
+"""Unit tests for RPhoton build utilities, instance resolution, and bit-exact asset packing."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from tools.build.convert_assets import (
+    decode_scattering_f16,
+    encode_scattering_f16,
+    pack_worley_3d,
+)
+from tools.build.package import resolve_target_instance
+from tools.build.pr_ready import check_line_limits, check_privacy_and_hygiene
+
+
+class TestResolveTargetInstance(unittest.TestCase):
+    def test_matches_pack_id_ignoring_case_and_separators_even_when_other_selected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            other_home = root / "other"
+            rphoton_home = root / "rphoton_inst"
+            other_home.mkdir()
+            rphoton_home.mkdir()
+            fake_instances = [
+                {"id": "other", "name": "Other", "home": str(other_home), "selected": True},
+                {"id": "R-Photon", "name": "R Photon", "home": str(rphoton_home), "selected": False},
+            ]
+            inst_id, home = resolve_target_instance(
+                pack_id="rphoton",
+                instance=None,
+                instances=fake_instances,
+                data_home=root,
+            )
+            self.assertEqual(inst_id, "R-Photon")
+            self.assertEqual(home, rphoton_home)
+
+    def test_explicit_instance_wins_over_pack_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            a_home = root / "a"
+            b_home = root / "b"
+            a_home.mkdir()
+            b_home.mkdir()
+            fake_instances = [
+                {"id": "rphoton", "name": "RPhoton", "home": str(a_home), "selected": True},
+                {"id": "custom-test", "name": "Custom Test", "home": str(b_home), "selected": False},
+            ]
+            inst_id, home = resolve_target_instance(
+                pack_id="rphoton",
+                instance="custom_test",
+                instances=fake_instances,
+                data_home=root,
+            )
+            self.assertEqual(inst_id, "custom-test")
+            self.assertEqual(home, b_home)
+
+    def test_falls_back_to_selected_then_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sel_home = root / "selected"
+            sel_home.mkdir()
+            fake_instances = [
+                {"id": "alpha", "name": "Alpha", "home": str(sel_home), "selected": True},
+            ]
+            inst_id, home = resolve_target_instance(
+                pack_id="rphoton",
+                instances=fake_instances,
+                data_home=root,
+            )
+            self.assertEqual(inst_id, "alpha")
+            self.assertEqual(home, sel_home)
+
+            inst_id2, home2 = resolve_target_instance(
+                pack_id="rphoton",
+                instances=[],
+                data_home=root,
+            )
+            self.assertIsNone(inst_id2)
+            self.assertEqual(home2, root / "horizon")
+
+
+class TestAssetEncoding(unittest.TestCase):
+    def test_scattering_f16_bit_exact_roundtrip(self) -> None:
+        rng = np.random.default_rng(42)
+        vals = rng.uniform(-0.01, 2.5, size=(4, 8, 4, 3)).astype(np.float16)
+        raw = vals.tobytes()
+        rgba = encode_scattering_f16(raw, dims=(4, 8, 4))
+        self.assertEqual(rgba.shape, (32, 8, 4))
+        decoded = decode_scattering_f16(rgba, dims=(4, 8, 4))
+        self.assertTrue(np.array_equal(vals.view(np.uint16), decoded.view(np.uint16)))
+
+    def test_worley_3d_packing(self) -> None:
+        bubbly = bytes(range(64))
+        swirley = bytes(reversed(range(64)))
+        rgb = pack_worley_3d(bubbly, swirley, side=4)
+        self.assertEqual(rgb.shape, (16, 4, 3))
+        self.assertEqual(rgb[:, :, 0].tobytes(), bubbly)
+        self.assertEqual(rgb[:, :, 1].tobytes(), swirley)
+        self.assertTrue(np.all(rgb[:, :, 2] == 0))
+
+
+class TestPrReadyHelpers(unittest.TestCase):
+    def test_privacy_and_line_limits_clean_on_repo(self) -> None:
+        self.assertEqual(check_privacy_and_hygiene([]), [])
+        self.assertEqual(check_line_limits([]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

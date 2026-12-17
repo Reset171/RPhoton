@@ -1,0 +1,19 @@
+# Build outputs & packaged shaderpacks
+dist/
+*.hshader
+
+# Rust / Parity probes
+target/
+tools/parity/target/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local caches, logs, and temporary files
+.local/
+*.log
+*.tmp
+.DS_Store
