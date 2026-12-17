@@ -240,7 +240,7 @@ def compare_frames(
         top = np.hstack([a_u8, b_u8])
         bot = np.hstack([amp, de_heat])
         grid = np.vstack([top, bot])
-        Image.fromarray(grid, mode="RGB").save(diff_out_path, format="PNG")
+        Image.fromarray(grid, mode="RGB").save(diff_out_path, format="PNG", compress_level=1)
         report["diff_image"] = str(diff_out_path)
 
     return report

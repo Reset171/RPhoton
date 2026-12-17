@@ -62,15 +62,17 @@ def _write_still_configs(player_dir: Path, *, render_distance: int = 10, hdr: bo
     """Write deterministic options.txt and horizon-graphics.txt inside the temp player dir."""
     options_txt = "\n".join(
         [
+            "version:4900",
             "chunkSectionFadeInTime:0.0",
             f"renderDistance:{int(render_distance)}",
             "fov:0.0",
             "gamma:0.5",
             "bobView:false",
             "enableVsync:false",
-            'graphicsPreset:"fancy"',
+            'graphicsPreset:"custom"',
             "entityShadows:true",
             "ao:true",
+            "vignette:false",
             "biomeBlendRadius:2",
             "tutorialStep:none",
             "autoJump:false",
@@ -298,6 +300,7 @@ class RPhotonHarness:
                 if scr == "playing" and st.get("player"):
                     self.raw("lod-distance 0")
                     self.raw("options-set chunkSectionFadeInTime 0.0")
+                    self.raw("options-set vignette false")
                     self.wait_settled(timeout=60)
                     return st
                 if scr == "paused":

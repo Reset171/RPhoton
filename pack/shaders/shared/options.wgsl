@@ -63,12 +63,12 @@ const GTAO_RADIUS: f32 = 2.0;
 
 // Sky & Clouds
 const SKY_GROUND: bool = false;
-override sun_angular_radius: f32 = 1.0;
-override moon_angular_radius: f32 = 1.0;
+override sun_angular_radius: f32 = 2.0;
+override moon_angular_radius: f32 = 3.0;
 override stars_on: bool = true;
 override stars_intensity: f32 = 1.0;
-const STARS_COVERAGE: f32 = 1.0;
-override galaxy_on: bool = true;
+const STARS_COVERAGE: f32 = 0.50;
+override galaxy_on: bool = false;
 override galaxy_intensity: f32 = 1.0;
 override rainbows_on: bool = true;
 override lightning_flash_on: bool = true;
@@ -80,6 +80,8 @@ const ATMOSPHERE_RAIN_DESAT_INTENSITY: f32 = 1.0;
 override aurora_normal: u32 = 0u; // 0=Never, 1=Rarely, 2=Always
 override aurora_snow: u32 = 1u;
 override aurora_brightness: f32 = 1.0;
+const AURORA_CLOUD_LIGHTING: f32 = 0.40;
+const AURORA_GROUND_LIGHTING: f32 = 0.10;
 override crepuscular_rays_on: bool = true;
 const CREPUSCULAR_RAYS_INTENSITY: f32 = 1.0;
 override clouds_cumulus: bool = true;
@@ -154,7 +156,10 @@ override grade_brightness: f32 = 1.0;
 override grade_contrast: f32 = 1.0;
 override grade_saturation: f32 = 1.0;
 override grade_white_balance: i32 = 6500;
+const GRADE_ORANGE_SAT_BOOST: f32 = 0.00;
 const GRADE_TEAL_SAT_BOOST: f32 = 0.10;
+const GRADE_GREEN_SAT_BOOST: f32 = 0.00;
+const GRADE_GREEN_HUE_SHIFT: f32 = 0.0;
 override purkinje_shift_on: bool = true;
 const PURKINJE_SHIFT_INTENSITY: f32 = 1.0;
 override auto_exposure_mode: u32 = 0u; // 0=Off (Photon default), 1=Simple, 2=Histogram

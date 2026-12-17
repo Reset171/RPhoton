@@ -32,6 +32,7 @@ const FS_LIGHT_AMBIENT: u32 = 10u;
 const FS_LIGHT_AURORA: u32 = 11u;
 const FS_WEATHER_CLOUDS: u32 = 12u;
 const FS_WEATHER_MISC2: u32 = 13u;
+const FS_LIGHT_AURORA_TOP: u32 = 14u;
 
 // --- Octahedral unit vector encoding (exact match to Photon encoding.glsl) ---
 

@@ -31,6 +31,10 @@ gpu_ms = 8.0
 
 [sky]
 file = "shaders/sky/sky_stage.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/celestials.wgsl",
+]
 clouds = false
 sun = false
 moon = false
@@ -130,6 +134,18 @@ buffer = 1048576
 element = "vec4<f32>"
 keep = "world"
 
+[[resource]]
+name = "sky_map"
+format = "rgba16float"
+size = [192, 108]
+keep = "view"
+
+[[resource]]
+name = "sky_sh_buf"
+buffer = 256
+element = "vec4<f32>"
+keep = "view"
+
 # ---------------------
 #   Before-World Pass
 # ---------------------
@@ -137,9 +153,35 @@ keep = "world"
 [[before_world]]
 name = "Frame state & LUT init"
 file = "shaders/before_world/bw0_init.wgsl"
+files = ["shaders/sky/atmosphere.wgsl"]
 dispatch = [32, 64, 32]
 workgroup = [4, 4, 4]
 writes = ["frame_state_buf", "scattering_buf"]
+
+[[before_world]]
+name = "Omnidirectional sky map"
+file = "shaders/before_world/bw1_sky_map.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
+  "shaders/sky/celestials.wgsl",
+]
+dispatch = [192, 108, 1]
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf", "scattering_buf"]
+writes = ["sky_map"]
+
+[[before_world]]
+name = "Sky SH reduction"
+file = "shaders/before_world/bw2_sky_sh.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
+]
+dispatch = [256, 1, 1]
+workgroup = [256, 1, 1]
+reads = ["frame_state_buf", "sky_map"]
+writes = ["sky_sh_buf"]
 
 # ---------------
 #   Post Passes
@@ -148,7 +190,11 @@ writes = ["frame_state_buf", "scattering_buf"]
 [[post]]
 name = "Debug & composite"
 file = "shaders/post/post_stub.wgsl"
-reads = ["frame_state_buf", "scattering_buf"]
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/celestials.wgsl",
+]
+reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf"]
 
 # ---------------
 #   Sprite Tags
@@ -992,18 +1038,18 @@ default = "Profile"
 id = "sun_angular_radius"
 name = "Sun Size"
 type = "float"
-default = 1.0
+default = 2.0
 min = 0.2
-max = 3.0
+max = 6.0
 step = 0.1
 
 [[options]]
 id = "moon_angular_radius"
 name = "Moon Size"
 type = "float"
-default = 1.0
+default = 3.0
 min = 0.2
-max = 3.0
+max = 6.0
 step = 0.1
 
 [[options]]
@@ -1025,7 +1071,7 @@ step = 0.05
 id = "galaxy_on"
 name = "Milky Way Galaxy"
 type = "bool"
-default = true
+default = false
 
 [[options]]
 id = "galaxy_intensity"
