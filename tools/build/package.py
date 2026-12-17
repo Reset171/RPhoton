@@ -123,11 +123,12 @@ def check_pack(pack_dir: Path = PACK_DIR) -> dict:
     )
     output = proc.stdout.strip() or proc.stderr.strip()
     try:
-        report = json.loads(output)
+        parsed = json.loads(output)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"horizon-shader check failed (rc={proc.returncode}): {output}") from exc
-    if proc.returncode != 0 or not report.get("ok"):
-        problems = report.get("problems") or [output]
+    report = parsed[0] if isinstance(parsed, list) and parsed else parsed
+    if not isinstance(report, dict) or proc.returncode != 0 or not report.get("ok"):
+        problems = report.get("problems") if isinstance(report, dict) else [output]
         raise RuntimeError(f"horizon-shader check failed: {problems}")
     return report
 

@@ -1,0 +1,1681 @@
+schema = 1
+id = "rphoton"
+name = "RPhoton"
+version = "0.1.0"
+api = "0.2"
+post_opaque = true
+description = "1:1 native Horizon Shader API 0.2 port of Photon Shaders by SixthSurge."
+authors = ["Reset171", "Benjamin Stott (SixthSurge) - Original Photon Shaders"]
+license = "Photon Shaders License Agreement (see LICENSE)"
+
+shared = [
+  "shaders/shared/constants.wgsl",
+  "shaders/shared/options.wgsl",
+  "shaders/shared/math.wgsl",
+  "shaders/shared/color.wgsl",
+  "shaders/shared/noise.wgsl",
+  "shaders/shared/space.wgsl",
+  "shaders/shared/time_weather.wgsl",
+]
+
+[frame]
+blend = "linear"
+fog = "pack"
+jitter = false
+
+[kept]
+reach = 256
+
+[budget]
+gpu_ms = 8.0
+
+[sky]
+file = "shaders/sky/sky_stage.wgsl"
+clouds = false
+sun = false
+moon = false
+stars = false
+sun_path_rotation = -35.0
+sun_path_rotation_option = "sun_path_rotation"
+reads = ["frame_state_buf", "scattering_buf"]
+
+[material]
+file = "shaders/surface/material_stage.wgsl"
+coverage = "engine"
+reads = ["frame_state_buf", "scattering_buf"]
+
+[vertex]
+file = "shaders/surface/vertex_stage.wgsl"
+
+[entity]
+file = "shaders/surface/entity_stage.wgsl"
+coverage = "engine"
+surface = true
+reads = ["frame_state_buf"]
+
+[weather]
+file = "shaders/fog/weather_stage.wgsl"
+
+[shadow]
+resolution = 2048
+distance = 128.0
+option = "shadows"
+resolution_option = "shadow_resolution"
+distance_option = "shadow_distance"
+
+[reflection]
+option = "reflections"
+
+[displacement]
+distance = 16.0
+cells = 16
+option = "pom"
+
+[ray_tracing]
+lights = true
+step = true
+
+[tonemap]
+file = "shaders/tonemap/tonemap_stage.wgsl"
+
+# ----------------
+#   Pack Textures
+# ----------------
+
+[[textures]]
+id = "noise"
+file = "textures/noise.png"
+filter = "linear"
+wrap = "repeat"
+
+[[textures]]
+id = "galaxy_top"
+file = "textures/galaxy_top.png"
+filter = "linear"
+wrap = "clamp"
+
+[[textures]]
+id = "galaxy_bot"
+file = "textures/galaxy_bot.png"
+filter = "linear"
+wrap = "clamp"
+
+[[textures]]
+id = "worley_3d"
+file = "textures/worley_3d.png"
+filter = "linear"
+wrap = "repeat"
+depth = 64
+
+[[textures]]
+id = "scattering_f16"
+file = "textures/scattering_f16.png"
+filter = "nearest"
+wrap = "clamp"
+depth = 32
+
+# ------------------
+#   Kept Resources
+# ------------------
+
+[[resource]]
+name = "frame_state_buf"
+buffer = 1024
+element = "vec4<f32>"
+keep = "view"
+
+[[resource]]
+name = "scattering_buf"
+buffer = 1048576
+element = "vec4<f32>"
+keep = "world"
+
+# ---------------------
+#   Before-World Pass
+# ---------------------
+
+[[before_world]]
+name = "Frame state & LUT init"
+file = "shaders/before_world/bw0_init.wgsl"
+dispatch = [32, 64, 32]
+workgroup = [4, 4, 4]
+writes = ["frame_state_buf", "scattering_buf"]
+
+# ---------------
+#   Post Passes
+# ---------------
+
+[[post]]
+name = "Debug & composite"
+file = "shaders/post/post_stub.wgsl"
+reads = ["frame_state_buf", "scattering_buf"]
+
+# ---------------
+#   Sprite Tags
+# ---------------
+
+[[tags]]
+id = "water"
+sprites = ["block/water_*"]
+
+[[tags]]
+id = "foliage"
+sprites = ["block/short_grass", "block/tall_grass_*", "block/fern", "block/large_fern_*", "block/*_sapling", "block/*_tulip", "block/dandelion", "block/poppy", "block/cornflower", "block/seagrass", "block/kelp*"]
+
+[[tags]]
+id = "leaves"
+sprites = ["block/*_leaves"]
+
+[[tags]]
+id = "glass"
+sprites = ["block/glass", "block/glass_pane*", "block/tinted_glass"]
+
+[[tags]]
+id = "stained_glass"
+sprites = ["block/*_stained_glass", "block/*_stained_glass_pane_top"]
+
+[[tags]]
+id = "ice"
+sprites = ["block/ice", "block/packed_ice", "block/blue_ice", "block/frosted_ice_*"]
+
+[[tags]]
+id = "metal"
+sprites = ["block/iron_block", "block/gold_block", "block/netherite_block", "block/iron_bars", "block/anvil*"]
+
+[[tags]]
+id = "gem"
+sprites = ["block/diamond_block", "block/emerald_block", "block/lapis_block", "block/quartz_*", "block/amethyst_*"]
+
+[[tags]]
+id = "emissive"
+sprites = ["block/glowstone", "block/sea_lantern", "block/ochre_froglight_*", "block/verdant_froglight_*", "block/pearlescent_froglight_*", "block/shroomlight", "block/*torch", "block/*lantern", "block/beacon", "block/redstone_lamp_on", "block/magma", "block/end_rod"]
+
+[[tags]]
+id = "sss_strong"
+sprites = ["block/sugar_cane", "block/bamboo*", "block/vine", "block/*_mushroom_block", "block/azalea_*", "block/spore_blossom"]
+
+[[tags]]
+id = "sss_weak"
+sprites = ["block/*_wool", "block/cobweb", "block/cactus_*", "block/pink_petals*", "block/snow"]
+
+[[tags]]
+id = "wood"
+sprites = ["block/*_planks", "block/*_log", "block/*_log_top", "block/*_stem", "block/*_wood"]
+
+[[tags]]
+id = "copper"
+sprites = ["block/copper_*", "block/exposed_copper*", "block/weathered_copper*", "block/oxidized_copper*", "block/cut_copper*", "block/chiseled_copper*"]
+
+[[tags]]
+id = "portal"
+sprites = ["block/nether_portal"]
+
+[[tags]]
+id = "sculk"
+sprites = ["block/sculk*"]
+
+[[tags]]
+id = "lava"
+sprites = ["block/lava_*"]
+
+# ------------------------------------------------
+#   Material IDs (1:1 Photon block.10001..10096)
+# ------------------------------------------------
+
+[[materials]]
+id = 1
+blocks = ["water"]
+
+[[materials]]
+id = 2
+blocks = [
+  "#small_flowers", "#crops", "#saplings",
+  "short_grass", "fern", "seagrass", "nether_sprouts", "dead_bush",
+  "brown_mushroom", "red_mushroom", "sweet_berry_bush", "closed_eyeblossom",
+  "bush", "cactus_flower", "firefly_bush", "short_dry_grass", "tall_dry_grass",
+]
+
+[[materials]]
+id = 3
+blocks = [
+  "sunflower:half=lower", "lilac:half=lower", "tall_grass:half=lower",
+  "large_fern:half=lower", "rose_bush:half=lower", "peony:half=lower",
+  "tall_seagrass:half=lower",
+]
+
+[[materials]]
+id = 4
+blocks = [
+  "sunflower:half=upper", "lilac:half=upper", "tall_grass:half=upper",
+  "large_fern:half=upper", "rose_bush:half=upper", "peony:half=upper",
+  "tall_seagrass:half=upper", "kelp", "kelp_plant",
+]
+
+[[materials]]
+id = 5
+blocks = ["#leaves"]
+
+[[materials]]
+id = 7
+blocks = ["sand", "sandstone", "chiseled_sandstone", "cut_sandstone", "sandstone_slab", "cut_sandstone_slab", "smooth_sandstone", "sandstone_stairs"]
+
+[[materials]]
+id = 8
+blocks = ["ice", "blue_ice", "packed_ice"]
+
+[[materials]]
+id = 9
+blocks = ["red_sand", "red_sandstone", "chiseled_red_sandstone", "cut_red_sandstone", "red_sandstone_slab", "cut_red_sandstone_slab", "smooth_red_sandstone", "red_sandstone_stairs", "pumpkin"]
+
+[[materials]]
+id = 10
+blocks = ["granite", "granite_slab", "granite_stairs", "polished_granite", "polished_granite_slab", "polished_granite_stairs", "diorite", "diorite_slab", "diorite_stairs", "polished_diorite", "polished_diorite_slab", "polished_diorite_stairs", "dirt_path", "warped_nylium", "crimson_nylium"]
+
+[[materials]]
+id = 11
+blocks = ["obsidian", "nether_bricks", "cracked_nether_bricks", "nether_brick_stairs", "nether_brick_slab", "chiseled_nether_bricks"]
+
+[[materials]]
+id = 12
+blocks = ["iron_block", "gold_block", "netherite_block"]
+
+[[materials]]
+id = 13
+blocks = ["diamond_block", "emerald_block", "lapis_block", "quartz_block", "smooth_quartz", "quartz_pillar", "quartz_bricks", "chiseled_quartz_block", "quartz_slab", "quartz_stairs", "amethyst_block", "budding_amethyst"]
+
+[[materials]]
+id = 14
+blocks = ["sugar_cane", "bamboo", "vine", "red_mushroom_block", "brown_mushroom_block", "azalea", "flowering_azalea", "spore_blossom"]
+
+[[materials]]
+id = 15
+blocks = ["#wool", "cobweb", "cactus", "mushroom_stem", "mangrove_propagule", "pink_petals", "leaf_litter", "wildflowers"]
+
+[[materials]]
+id = 16
+blocks = ["chorus_plant", "chorus_flower"]
+
+[[materials]]
+id = 17
+blocks = ["end_stone"]
+
+[[materials]]
+id = 18
+blocks = ["iron_bars", "iron_door", "iron_trapdoor", "heavy_weighted_pressure_plate", "light_weighted_pressure_plate", "#anvil"]
+
+[[materials]]
+id = 19
+blocks = ["warped_stem", "warped_hyphae"]
+
+[[materials]]
+id = 23
+blocks = ["crimson_stem", "crimson_hyphae"]
+
+[[materials]]
+id = 27
+sprites = ["block/*copper_block", "block/*cut_copper", "block/*chiseled_copper", "block/*copper_bulb"]
+
+[[materials]]
+id = 28
+sprites = ["block/*copper_grate", "block/*copper_door*", "block/*copper_trapdoor", "block/*lightning_rod"]
+
+[[materials]]
+id = 29
+blocks = ["#planks", "#logs", "bookshelf", "crafting_table", "loom", "chiseled_bookshelf", "note_block", "jukebox", "barrel", "beehive", "fletching_table", "cartography_table", "smithing_table"]
+
+[[materials]]
+id = 30
+blocks = ["#wooden_fences", "#fence_gates", "#wooden_slabs", "#wooden_stairs", "#wooden_trapdoors", "#wooden_doors", "#wooden_buttons", "#wooden_pressure_plates", "#all_signs", "ladder", "scaffolding", "lectern"]
+
+# Light-emitting blocks (32..63)
+[[materials]]
+id = 32
+blocks = ["sea_lantern"]
+
+[[materials]]
+id = 33
+blocks = ["end_rod"]
+
+[[materials]]
+id = 34
+blocks = ["glow_lichen"]
+
+[[materials]]
+id = 35
+blocks = ["glowstone", "lantern", "redstone_lamp:lit=true"]
+
+[[materials]]
+id = 36
+blocks = ["torch", "wall_torch", "campfire:lit=true", "furnace:lit=true", "smoker:lit=true", "blast_furnace:lit=true", "torchflower", "potted_torchflower"]
+
+[[materials]]
+id = 37
+blocks = ["cave_vines_plant:berries=true", "cave_vines:berries=true"]
+
+[[materials]]
+id = 38
+blocks = ["redstone_torch:lit=true", "redstone_wall_torch:lit=true", "powered_rail:powered=true", "activator_rail:powered=true", "detector_rail:powered=true", "repeater:powered=true", "comparator:powered=true", "observer:powered=true", "redstone_ore:lit=true", "deepslate_redstone_ore:lit=true"]
+
+[[materials]]
+id = 39
+blocks = ["lava", "lava_cauldron"]
+
+[[materials]]
+id = 40
+blocks = ["fire", "magma_block", "shroomlight"]
+
+[[materials]]
+id = 41
+blocks = ["brewing_stand"]
+
+[[materials]]
+id = 42
+blocks = ["jack_o_lantern"]
+
+[[materials]]
+id = 43
+blocks = ["soul_fire", "soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire:lit=true"]
+
+[[materials]]
+id = 44
+blocks = ["beacon"]
+
+[[materials]]
+id = 45
+blocks = ["end_portal_frame:eye=true"]
+
+[[materials]]
+id = 46
+blocks = ["sculk", "sculk_vein", "sculk_catalyst", "sculk_shrieker", "sculk_sensor"]
+
+[[materials]]
+id = 47
+blocks = ["spawner", "dragon_head", "dragon_wall_head", "crying_obsidian"]
+
+[[materials]]
+id = 48
+blocks = ["sea_pickle:waterlogged=true"]
+
+[[materials]]
+id = 49
+blocks = ["crimson_fungus", "warped_fungus", "potted_crimson_fungus", "potted_warped_fungus"]
+
+[[materials]]
+id = 50
+blocks = ["#candles"]
+
+[[materials]]
+id = 51
+blocks = ["ochre_froglight"]
+
+[[materials]]
+id = 52
+blocks = ["verdant_froglight"]
+
+[[materials]]
+id = 53
+blocks = ["pearlescent_froglight"]
+
+[[materials]]
+id = 54
+blocks = ["enchanting_table"]
+
+[[materials]]
+id = 55
+blocks = ["small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster"]
+
+[[materials]]
+id = 56
+blocks = ["calibrated_sculk_sensor"]
+
+[[materials]]
+id = 58
+blocks = ["redstone_block", "redstone_wire"]
+
+[[materials]]
+id = 59
+blocks = ["open_eyeblossom"]
+
+[[materials]]
+id = 60
+sprites = ["block/copper_torch", "block/*copper_lantern"]
+
+[[materials]]
+id = 61
+sprites = ["block/*copper_bulb_lit*"]
+
+[[materials]]
+id = 62
+blocks = ["nether_portal"]
+
+[[materials]]
+id = 63
+blocks = ["end_portal", "end_gateway"]
+
+[[materials]]
+id = 80
+blocks = ["glass", "glass_pane", "snow", "chain", "string", "tripwire", "#rails", "#wool_carpets"]
+
+# Light-tinting glass blocks (81..96)
+[[materials]]
+id = 81
+blocks = ["red_stained_glass", "red_stained_glass_pane"]
+
+[[materials]]
+id = 82
+blocks = ["orange_stained_glass", "orange_stained_glass_pane", "honey_block"]
+
+[[materials]]
+id = 83
+blocks = ["yellow_stained_glass", "yellow_stained_glass_pane"]
+
+[[materials]]
+id = 84
+blocks = ["brown_stained_glass", "brown_stained_glass_pane"]
+
+[[materials]]
+id = 85
+blocks = ["green_stained_glass", "green_stained_glass_pane"]
+
+[[materials]]
+id = 86
+blocks = ["lime_stained_glass", "lime_stained_glass_pane", "slime_block"]
+
+[[materials]]
+id = 87
+blocks = ["blue_stained_glass", "blue_stained_glass_pane"]
+
+[[materials]]
+id = 88
+blocks = ["light_blue_stained_glass", "light_blue_stained_glass_pane"]
+
+[[materials]]
+id = 89
+blocks = ["cyan_stained_glass", "cyan_stained_glass_pane"]
+
+[[materials]]
+id = 90
+blocks = ["purple_stained_glass", "purple_stained_glass_pane"]
+
+[[materials]]
+id = 91
+blocks = ["magenta_stained_glass", "magenta_stained_glass_pane"]
+
+[[materials]]
+id = 92
+blocks = ["pink_stained_glass", "pink_stained_glass_pane"]
+
+[[materials]]
+id = 93
+blocks = ["black_stained_glass", "black_stained_glass_pane"]
+
+[[materials]]
+id = 94
+blocks = ["white_stained_glass", "white_stained_glass_pane"]
+
+[[materials]]
+id = 95
+blocks = ["gray_stained_glass", "gray_stained_glass_pane"]
+
+[[materials]]
+id = 96
+blocks = ["light_gray_stained_glass", "light_gray_stained_glass_pane"]
+
+# ------------------------------------------------------------------
+#   Colored Block Lights (1:1 Photon LPV light_colors.glsl, gamma)
+# ------------------------------------------------------------------
+
+[[lights]]
+color = [1.0965, 1.0966, 1.0965]
+blocks = ["sea_lantern"]
+
+[[lights]]
+color = [0.9367, 0.9368, 0.9367]
+blocks = ["end_rod"]
+
+[[lights]]
+color = [0.6233, 0.6234, 0.6234]
+blocks = ["glow_lichen"]
+
+[[lights]]
+color = [1.2275, 0.9728, 0.8200]
+blocks = ["glowstone", "lantern", "redstone_lamp", "creaking_heart"]
+
+[[lights]]
+color = [1.0768, 0.8647, 0.7420]
+blocks = ["torch", "wall_torch", "campfire", "furnace", "smoker", "blast_furnace", "torchflower", "potted_torchflower", "trial_spawner"]
+
+[[lights]]
+color = [1.0087, 0.8100, 0.6950]
+blocks = ["cave_vines", "cave_vines_plant"]
+
+[[lights]]
+color = [1.0431, 0.5603, 0.5143]
+blocks = ["redstone_torch", "redstone_wall_torch", "redstone_ore", "deepslate_redstone_ore", "repeater", "comparator", "powered_rail", "activator_rail", "detector_rail"]
+
+[[lights]]
+color = [1.0834, 0.7522, 0.5382]
+blocks = ["lava", "lava_cauldron"]
+
+[[lights]]
+color = [1.1339, 0.8343, 0.5647]
+blocks = ["fire", "magma_block", "shroomlight"]
+
+[[lights]]
+color = [0.9159, 0.7593, 0.5198]
+blocks = ["brewing_stand"]
+
+[[lights]]
+color = [1.1808, 0.9482, 0.8136]
+blocks = ["jack_o_lantern"]
+
+[[lights]]
+color = [0.7072, 0.8821, 0.9454]
+blocks = ["soul_fire", "soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire"]
+
+[[lights]]
+color = [0.8574, 1.0694, 1.1462]
+blocks = ["beacon"]
+
+[[lights]]
+color = [0.7164, 0.8065, 0.7639]
+blocks = ["sculk", "sculk_vein", "sculk_catalyst", "sculk_shrieker", "sculk_sensor"]
+
+[[lights]]
+color = [0.5581, 0.6283, 0.5951]
+blocks = ["end_portal_frame"]
+
+[[lights]]
+color = [0.7772, 0.4114, 0.7926]
+blocks = ["spawner", "dragon_head", "dragon_wall_head", "crying_obsidian"]
+
+[[lights]]
+color = [0.5629, 0.6288, 0.5213]
+blocks = ["sea_pickle"]
+
+[[lights]]
+color = [0.9310, 0.7133, 0.6061]
+blocks = ["crimson_fungus", "warped_fungus", "potted_crimson_fungus", "potted_warped_fungus"]
+
+[[lights]]
+color = [1.0768, 0.8647, 0.7420]
+blocks = ["*candle", "*candle_cake"]
+
+[[lights]]
+color = [1.0642, 0.8955, 0.7386]
+blocks = ["ochre_froglight"]
+
+[[lights]]
+color = [0.9551, 1.0054, 0.8074]
+blocks = ["verdant_froglight"]
+
+[[lights]]
+color = [0.9887, 0.8137, 1.0163]
+blocks = ["pearlescent_froglight"]
+
+[[lights]]
+color = [0.7388, 0.3911, 0.7534]
+blocks = ["enchanting_table"]
+
+[[lights]]
+color = [0.8446, 0.6951, 0.8682]
+blocks = ["*amethyst_bud", "amethyst_cluster", "calibrated_sculk_sensor"]
+
+[[lights]]
+color = [0.9491, 0.5098, 0.4680]
+blocks = ["redstone_block"]
+
+[[lights]]
+color = [0.8721, 0.6681, 0.5678]
+blocks = ["open_eyeblossom"]
+
+[[lights]]
+color = [0.7621, 0.9117, 0.8444]
+blocks = ["copper_torch", "copper_wall_torch", "*copper_lantern"]
+
+[[lights]]
+color = [1.0768, 0.8647, 0.7420]
+blocks = ["*copper_bulb"]
+
+[[lights]]
+color = [1.1101, 0.5877, 1.1321]
+blocks = ["nether_portal"]
+
+# --------------------
+#   Particle Lights
+# --------------------
+
+[[particle_lights]]
+particles = ["flame", "small_flame"]
+color = [1.0, 0.65, 0.28]
+reach = 5.0
+
+[[particle_lights]]
+particles = ["soul_fire_flame"]
+color = [0.45, 0.82, 1.0]
+reach = 5.0
+
+[[particle_lights]]
+particles = ["lava"]
+color = [1.0, 0.45, 0.15]
+reach = 4.0
+
+[[particle_lights]]
+particles = ["end_rod"]
+color = [0.95, 0.95, 1.0]
+reach = 4.5
+
+[[particle_lights]]
+particles = ["glow"]
+color = [0.45, 0.95, 0.85]
+reach = 4.0
+
+[[particle_lights]]
+particles = ["firefly"]
+color = [0.90, 0.95, 0.45]
+reach = 4.0
+
+# ---------------------
+#   Entity Materials
+# ---------------------
+
+[[entity_materials]]
+id = 15
+entities = ["cow", "pig", "sheep", "chicken", "zombie", "zombie_villager"]
+
+[[entity_materials]]
+id = 33
+entities = ["vex", "allay"]
+
+[[entity_materials]]
+id = 34
+entities = ["blaze", "glow_item_frame"]
+
+[[entity_materials]]
+id = 36
+entities = ["magma_cube", "drowned", "glow_squid"]
+
+[[entity_materials]]
+id = 38
+entities = ["creaking"]
+
+[[entity_materials]]
+id = 46
+entities = ["warden"]
+
+[[entity_materials]]
+id = 47
+entities = ["end_crystal"]
+
+[[entity_materials]]
+id = 64
+entities = ["slime"]
+
+[[entity_materials]]
+id = 101
+entities = ["*boat", "*raft"]
+
+# -----------------------
+#   Options (<= 128)
+# -----------------------
+
+[[options]]
+id = "profile"
+name = "Quality Profile"
+type = "choice"
+values = ["Low", "Medium", "High", "Ultra"]
+default = "High"
+
+# World & Weather
+[[options]]
+id = "waving_plants"
+name = "Waving Plants"
+type = "bool"
+default = true
+
+[[options]]
+id = "waving_leaves"
+name = "Waving Leaves"
+type = "bool"
+default = true
+
+[[options]]
+id = "slanted_rain"
+name = "Slanted Rain"
+type = "bool"
+default = true
+
+[[options]]
+id = "rain_opacity"
+name = "Rain Opacity"
+type = "float"
+default = 0.25
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "sea_level"
+name = "Sea Level"
+type = "float"
+default = 63.0
+min = -60.0
+max = 128.0
+step = 1.0
+
+[[options]]
+id = "moon_phase_brightness_on"
+name = "Moon Phase Brightness"
+type = "bool"
+default = true
+
+[[options]]
+id = "desert_sandstorm_on"
+name = "Desert Sandstorm"
+type = "bool"
+default = true
+
+[[options]]
+id = "end_glow"
+name = "End Sky Glow"
+type = "bool"
+default = true
+
+[[options]]
+id = "random_weather_variation"
+name = "Random Daily Weather"
+type = "bool"
+default = true
+
+[[options]]
+id = "biome_weather_variation"
+name = "Biome Weather Variation"
+type = "bool"
+default = true
+
+# Lighting & Shadows
+[[options]]
+id = "shadows"
+name = "Real-time Shadows"
+type = "bool"
+default = true
+
+[[options]]
+id = "shadow_resolution"
+name = "Shadow Resolution"
+type = "choice"
+values = ["1024", "1536", "2048", "3072", "4096"]
+default = "2048"
+
+[[options]]
+id = "shadow_distance"
+name = "Shadow Distance"
+type = "choice"
+values = ["64", "96", "128", "160", "192", "256"]
+default = "128"
+
+[[options]]
+id = "sun_path_rotation"
+name = "Sun Path Rotation"
+type = "int"
+default = -35
+min = -40
+max = 40
+
+[[options]]
+id = "shadow_pcf"
+name = "Shadow Filtering (PCF)"
+type = "bool"
+default = true
+
+[[options]]
+id = "shadow_color_opt"
+name = "Colored Shadows"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "shadow_vps_opt"
+name = "Variable Penumbra Shadows"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "shadow_ssrt_opt"
+name = "Screen-Space Contact Shadows"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "shadow_penumbra_scale"
+name = "Shadow Softness"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.1
+
+[[options]]
+id = "sss_sheen"
+name = "Foliage SSS Sheen"
+type = "bool"
+default = true
+
+[[options]]
+id = "sss_intensity"
+name = "SSS Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "shading_strength"
+name = "Shading Strength"
+type = "float"
+default = 1.0
+min = 0.05
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "sh_skylight"
+name = "SH Skylight"
+type = "bool"
+default = true
+
+[[options]]
+id = "cloud_shadows"
+name = "Cloud Shadows"
+type = "bool"
+default = true
+
+[[options]]
+id = "cloud_shadows_intensity"
+name = "Cloud Shadows Intensity"
+type = "float"
+default = 0.80
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "colored_lights_opt"
+name = "Colored Block Lighting"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "handheld_lighting"
+name = "Handheld Lighting"
+type = "bool"
+default = true
+
+[[options]]
+id = "sun_i"
+name = "Sunlight Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "moon_i"
+name = "Moonlight Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "blocklight_i"
+name = "Blocklight Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "skylight_i"
+name = "Skylight Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "nether_use_biome_color"
+name = "Nether Biome Ambient Color"
+type = "bool"
+default = true
+
+[[options]]
+id = "nether_i"
+name = "Nether Ambient Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+# Ambient Occlusion
+[[options]]
+id = "vanilla_ao"
+name = "Vanilla Ambient Occlusion"
+type = "bool"
+default = true
+
+[[options]]
+id = "ao_in_sunlight"
+name = "AO in Sunlight"
+type = "bool"
+default = true
+
+[[options]]
+id = "shader_ao_opt"
+name = "Shader Ambient Occlusion"
+type = "choice"
+values = ["Profile", "Off", "SSAO", "GTAO"]
+default = "Profile"
+
+# Sky & Clouds
+[[options]]
+id = "sun_angular_radius"
+name = "Sun Size"
+type = "float"
+default = 1.0
+min = 0.2
+max = 3.0
+step = 0.1
+
+[[options]]
+id = "moon_angular_radius"
+name = "Moon Size"
+type = "float"
+default = 1.0
+min = 0.2
+max = 3.0
+step = 0.1
+
+[[options]]
+id = "stars_on"
+name = "Stars"
+type = "bool"
+default = true
+
+[[options]]
+id = "stars_intensity"
+name = "Stars Brightness"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "galaxy_on"
+name = "Milky Way Galaxy"
+type = "bool"
+default = true
+
+[[options]]
+id = "galaxy_intensity"
+name = "Galaxy Brightness"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "rainbows_on"
+name = "Rainbows"
+type = "bool"
+default = true
+
+[[options]]
+id = "lightning_flash_on"
+name = "Lightning Flash"
+type = "bool"
+default = true
+
+[[options]]
+id = "end_sun_effect"
+name = "End Black Hole / Sun"
+type = "bool"
+default = true
+
+[[options]]
+id = "atmosphere_sat_boost"
+name = "Atmosphere Saturation Boost"
+type = "bool"
+default = true
+
+[[options]]
+id = "aurora_normal"
+name = "Aurora (Normal Biomes)"
+type = "choice"
+values = ["Never", "Rarely", "Always"]
+default = "Never"
+
+[[options]]
+id = "aurora_snow"
+name = "Aurora (Snow Biomes)"
+type = "choice"
+values = ["Never", "Rarely", "Always"]
+default = "Rarely"
+
+[[options]]
+id = "aurora_brightness"
+name = "Aurora Brightness"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "crepuscular_rays_on"
+name = "Crepuscular Rays"
+type = "bool"
+default = true
+
+[[options]]
+id = "clouds_cumulus"
+name = "Cumulus Clouds"
+type = "bool"
+default = true
+
+[[options]]
+id = "clouds_cumulus_congestus"
+name = "Cumulus Congestus Clouds"
+type = "bool"
+default = true
+
+[[options]]
+id = "clouds_altocumulus"
+name = "Altocumulus Clouds"
+type = "bool"
+default = true
+
+[[options]]
+id = "clouds_cirrus"
+name = "Cirrus Clouds"
+type = "bool"
+default = true
+
+[[options]]
+id = "clouds_noctilucent"
+name = "Noctilucent Clouds"
+type = "bool"
+default = true
+
+[[options]]
+id = "blocky_clouds"
+name = "Blocky Clouds"
+type = "bool"
+default = false
+
+[[options]]
+id = "clouds_scale"
+name = "Clouds Scale"
+type = "float"
+default = 10.0
+min = 1.0
+max = 15.0
+step = 1.0
+
+# Fog & Volumetrics
+[[options]]
+id = "vl_fog_opt"
+name = "Volumetric Fog"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "lpv_vl_on"
+name = "Colored Fog Lighting"
+type = "bool"
+default = true
+
+[[options]]
+id = "overworld_fog_intensity"
+name = "Overworld Fog Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "nether_fog_intensity"
+name = "Nether Fog Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "air_fog_cloudy_noise"
+name = "Cloudy Volumetric Fog"
+type = "bool"
+default = true
+
+[[options]]
+id = "air_fog_colored_shafts_opt"
+name = "Colored Light Shafts"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "border_fog"
+name = "Render Distance Border Fog"
+type = "bool"
+default = true
+
+[[options]]
+id = "cave_fog"
+name = "Cave Fog"
+type = "bool"
+default = true
+
+[[options]]
+id = "bloomy_fog"
+name = "Bloomy Fog"
+type = "bool"
+default = true
+
+# Materials & Reflections
+[[options]]
+id = "normal_mapping"
+name = "LabPBR Normal Mapping"
+type = "bool"
+default = true
+
+[[options]]
+id = "specular_mapping"
+name = "LabPBR Specular Mapping"
+type = "bool"
+default = true
+
+[[options]]
+id = "pom"
+name = "Parallax / Relief Mapping"
+type = "bool"
+default = false
+
+[[options]]
+id = "pom_depth"
+name = "Relief Depth"
+type = "float"
+default = 0.25
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "emission_strength"
+name = "Emission Strength"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "hardcoded_specular"
+name = "Hardcoded Specular"
+type = "bool"
+default = true
+
+[[options]]
+id = "hardcoded_emission"
+name = "Hardcoded Emission"
+type = "bool"
+default = true
+
+[[options]]
+id = "hardcoded_sss"
+name = "Hardcoded SSS"
+type = "bool"
+default = true
+
+[[options]]
+id = "rain_puddles"
+name = "Rain Puddles"
+type = "bool"
+default = true
+
+[[options]]
+id = "reflections"
+name = "Reflections"
+type = "bool"
+default = true
+
+[[options]]
+id = "environment_reflections_opt"
+name = "Screen-Space Reflections"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "sky_reflections"
+name = "Sky Reflections"
+type = "bool"
+default = true
+
+[[options]]
+id = "ssr_roughness_support"
+name = "Rough Reflections"
+type = "bool"
+default = true
+
+[[options]]
+id = "refraction_mode"
+name = "Refraction"
+type = "choice"
+values = ["Off", "All", "Water Only"]
+default = "All"
+
+# Water
+[[options]]
+id = "water_waves"
+name = "Water Waves"
+type = "bool"
+default = true
+
+[[options]]
+id = "water_wave_strength"
+name = "Water Wave Strength"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "water_parallax_opt"
+name = "Water Parallax"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "water_displacement"
+name = "Water Displacement"
+type = "bool"
+default = true
+
+[[options]]
+id = "water_caustics_opt"
+name = "Water Caustics"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
+id = "water_edge_highlight"
+name = "Water Edge Highlight"
+type = "bool"
+default = true
+
+[[options]]
+id = "snells_window"
+name = "Snell's Window"
+type = "bool"
+default = false
+
+[[options]]
+id = "biome_water_color"
+name = "Biome Water Color"
+type = "bool"
+default = true
+
+[[options]]
+id = "water_texture_mode"
+name = "Water Texture"
+type = "choice"
+values = ["Off", "Highlight", "Vanilla", "Highlight Underground"]
+default = "Highlight Underground"
+
+# Post-Processing, Color Grading & Exposure
+[[options]]
+id = "bloom_on"
+name = "Bloom"
+type = "bool"
+default = true
+
+[[options]]
+id = "bloom_intensity"
+name = "Bloom Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "dof_on"
+name = "Depth of Field"
+type = "bool"
+default = false
+
+[[options]]
+id = "dof_focus"
+name = "DoF Focus Distance"
+type = "float"
+default = -1.0
+min = -1.0
+max = 50.0
+step = 1.0
+
+[[options]]
+id = "motion_blur_on"
+name = "Motion Blur"
+type = "bool"
+default = false
+
+[[options]]
+id = "taa"
+name = "Temporal Anti-Aliasing (TAA)"
+type = "bool"
+default = true
+
+[[options]]
+id = "fxaa_on"
+name = "FXAA"
+type = "bool"
+default = true
+
+[[options]]
+id = "cas_on"
+name = "Contrast Adaptive Sharpening"
+type = "bool"
+default = true
+
+[[options]]
+id = "cas_intensity"
+name = "CAS Intensity"
+type = "float"
+default = 0.50
+min = 0.0
+max = 1.0
+step = 0.05
+
+[[options]]
+id = "vignette_on"
+name = "Vignette"
+type = "bool"
+default = true
+
+[[options]]
+id = "vignette_intensity"
+name = "Vignette Intensity"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "tonemap_mode"
+name = "Tonemap Operator"
+type = "choice"
+values = ["Lottes", "ACES Fit", "ACES Full", "Hejl 2015", "Hejl Burgess", "Tech", "Uncharted 2", "Ozius", "Reinhard", "Reinhard Jodie"]
+default = "Lottes"
+
+[[options]]
+id = "grade_brightness"
+name = "Brightness"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "grade_contrast"
+name = "Contrast"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "grade_saturation"
+name = "Saturation"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.05
+
+[[options]]
+id = "grade_white_balance"
+name = "White Balance (K)"
+type = "int"
+default = 6500
+min = 4000
+max = 9000
+
+[[options]]
+id = "purkinje_shift_on"
+name = "Purkinje Shift"
+type = "bool"
+default = true
+
+[[options]]
+id = "auto_exposure_mode"
+name = "Auto Exposure"
+type = "choice"
+values = ["Off", "Simple", "Histogram"]
+default = "Off"
+
+[[options]]
+id = "manual_exposure_value"
+name = "Manual Exposure Bias"
+type = "float"
+default = 0.0
+min = -6.0
+max = 6.0
+step = 0.25
+
+# Misc & Diagnostics
+[[options]]
+id = "white_world"
+name = "White World"
+type = "bool"
+default = false
+
+[[options]]
+id = "fancy_nether_portal"
+name = "Fancy Nether Portal"
+type = "bool"
+default = true
+
+[[options]]
+id = "debug_view"
+name = "Debug View"
+type = "choice"
+values = ["Off", "Sky Map", "Clouds", "Cloud Shadows", "AO", "Volumetric Fog", "Surface Normals", "Scattering LUT", "Weather"]
+default = "Off"
+
+# ----------------------
+#   Settings Pages
+# ----------------------
+
+[[pages]]
+id = "main"
+name = "RPhoton (Photon Port)"
+columns = 2
+items = [
+  "profile", "",
+  "page:world", "page:lighting",
+  "page:sky", "page:fog",
+  "page:materials", "page:water",
+  "page:post", "page:misc",
+]
+
+[[pages]]
+id = "world"
+name = "World"
+columns = 2
+items = [
+  "waving_plants", "waving_leaves",
+  "slanted_rain", "rain_opacity",
+  "sea_level",
+  "moon_phase_brightness_on", "desert_sandstorm_on",
+  "end_glow", "",
+  "random_weather_variation", "biome_weather_variation",
+  ]
+
+[[pages]]
+id = "lighting"
+name = "Lighting"
+columns = 2
+items = [
+  "page:shadows", "page:ao",
+  "colored_lights_opt", "sh_skylight",
+  "handheld_lighting", "cloud_shadows", "cloud_shadows_intensity",
+  "sss_sheen", "sss_intensity",
+  "shading_strength", "sun_i",
+  "moon_i", "blocklight_i",
+  "skylight_i", "nether_use_biome_color",
+  "nether_i", ]
+
+[[pages]]
+id = "shadows"
+name = "Shadows"
+columns = 2
+items = [
+  "shadows", "shadow_pcf",
+  "shadow_resolution", "shadow_distance",
+  "sun_path_rotation", "shadow_penumbra_scale",
+  "shadow_color_opt", "shadow_vps_opt",
+  "shadow_ssrt_opt", ]
+
+[[pages]]
+id = "ao"
+name = "Ambient Occlusion"
+columns = 2
+items = [
+  "vanilla_ao", "ao_in_sunlight", "shader_ao_opt",
+  ]
+
+[[pages]]
+id = "sky"
+name = "Sky & Atmosphere"
+columns = 2
+items = [
+  "page:clouds", "",
+  "sun_angular_radius", "moon_angular_radius",
+  "stars_on", "stars_intensity",
+  "galaxy_on",
+  "galaxy_intensity", "rainbows_on",
+  "lightning_flash_on", "end_sun_effect", "atmosphere_sat_boost",
+  "aurora_normal",
+  "aurora_snow", "aurora_brightness",
+  "crepuscular_rays_on", ]
+
+[[pages]]
+id = "clouds"
+name = "Clouds"
+columns = 2
+items = [
+  "clouds_cumulus", "clouds_cumulus_congestus",
+  "clouds_altocumulus", "clouds_cirrus",
+  "clouds_noctilucent", "blocky_clouds",
+  "clouds_scale", ]
+
+[[pages]]
+id = "fog"
+name = "Fog & Volumetrics"
+columns = 2
+items = [
+  "vl_fog_opt", "lpv_vl_on",
+  "overworld_fog_intensity", "nether_fog_intensity",
+  "air_fog_cloudy_noise", "air_fog_colored_shafts_opt",
+  "border_fog", "cave_fog",
+  "bloomy_fog", ]
+
+[[pages]]
+id = "materials"
+name = "Materials & Reflections"
+columns = 2
+items = [
+  "normal_mapping", "specular_mapping",
+  "pom", "pom_depth",
+  "emission_strength", "hardcoded_specular",
+  "hardcoded_emission", "hardcoded_sss",
+  "rain_puddles", "reflections",
+  "environment_reflections_opt", "sky_reflections",
+  "ssr_roughness_support", "refraction_mode",
+  ]
+
+[[pages]]
+id = "water"
+name = "Water"
+columns = 2
+items = [
+  "water_waves", "water_wave_strength",
+  "water_parallax_opt", "water_displacement",
+  "water_caustics_opt", "water_edge_highlight", "snells_window", "biome_water_color",
+  "water_texture_mode",
+]
+
+[[pages]]
+id = "post"
+name = "Post-Processing"
+columns = 2
+items = [
+  "page:color_grading", "page:exposure",
+  "bloom_on", "bloom_intensity",
+  "dof_on",
+  "dof_focus",
+  "motion_blur_on", "taa", "fxaa_on",
+  "cas_on", "cas_intensity",
+  "vignette_on", "vignette_intensity",
+]
+
+[[pages]]
+id = "color_grading"
+name = "Color Grading"
+columns = 2
+items = [
+  "tonemap_mode", "",
+  "grade_brightness", "grade_contrast",
+  "grade_saturation", "grade_white_balance",
+  "purkinje_shift_on",
+  ]
+
+[[pages]]
+id = "exposure"
+name = "Exposure"
+columns = 1
+items = [
+  "auto_exposure_mode",
+  "manual_exposure_value",
+]
+
+[[pages]]
+id = "misc"
+name = "Miscellaneous"
+columns = 2
+items = [
+  "white_world", "fancy_nether_portal",
+  "debug_view",
+]
