@@ -176,16 +176,31 @@ def check_shader_manifest() -> list[str]:
 
 
 def run_unit_tests() -> list[str]:
-    proc = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tools/build", "-p", "test_*.py"],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        return [f"Unit tests failed:\n{proc.stdout}\n{proc.stderr}"]
-    return []
+    errors: list[str] = []
+    for test_dir in ("tools/build", "tools/e2e"):
+        if not (ROOT / test_dir).is_dir():
+            continue
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", test_dir, "-p", "test_*.py"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(f"Unit tests failed in {test_dir}:\n{proc.stdout}\n{proc.stderr}")
+    parity_toml = ROOT / "tools" / "parity" / "Cargo.toml"
+    if parity_toml.is_file():
+        proc = subprocess.run(
+            ["cargo", "test", "--manifest-path", str(parity_toml)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            errors.append(f"GPU parity tests failed:\n{proc.stdout}\n{proc.stderr}")
+    return errors
 
 
 def main(argv: list[str] | None = None) -> int:

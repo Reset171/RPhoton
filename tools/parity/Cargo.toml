@@ -1,0 +1,10 @@
+[package]
+name = "rphoton-parity"
+version = "0.1.0"
+edition = "2024"
+description = "Direct GPU differential probes comparing upstream Photon GLSL against RPhoton WGSL."
+
+[dependencies]
+bytemuck = { version = "1.24", features = ["derive"] }
+pollster = "0.4"
+wgpu = { version = "30.0.1", features = ["spirv"] }
