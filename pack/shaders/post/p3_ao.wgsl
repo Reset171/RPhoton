@@ -9,14 +9,13 @@ const SSAO_STEPS: i32 = 12;
 const SSAO_RADIUS: f32 = 2.0;
 const SSAO_MAX_RADIUS_SCREEN: f32 = 0.05;
 
-// Shared memory for zero-extra-VRAM 3x3 edge-aware pre-filter of fresh RT GI/AO inside each 8x8 workgroup.
-var<workgroup> wg_ao_gi: array<vec4<f32>, 64>;
-var<workgroup> wg_ao_zn: array<vec4<f32>, 64>;
-
-fn rt_gi_soft_clamp(rgb: vec3<f32>, knee: f32) -> vec3<f32> {
+fn rt_gi_soft_clamp(rgb: vec3<f32>, knee: f32, ceiling: f32) -> vec3<f32> {
     let lum = dot(rgb, LUMINANCE_REC2020);
     if (lum > knee) {
-        return rgb * ((knee + log2(1.0 + lum - knee)) / lum);
+        let span = max(ceiling - knee, 0.05);
+        let excess = lum - knee;
+        let mapped = knee + span * (excess / (span + excess));
+        return rgb * (mapped / lum);
     }
     return rgb;
 }
@@ -352,7 +351,8 @@ fn compute(input: ComputeInput) {
                         }
                         let bounce = rt_gi_soft_clamp(
                             rt_eval_hit_radiance(hit, direct_vis, use_col_lights),
-                            1.5
+                            0.75,
+                            1.45
                         );
                         gi_rgb += bounce;
                     }
@@ -382,11 +382,6 @@ fn compute(input: ComputeInput) {
         }
     }
 
-    // All 64 invocations in the 8x8 workgroup reach workgroupBarrier() uniformly.
-    wg_ao_gi[input.local] = select(vec4<f32>(0.0), vec4<f32>(gi_rgb, ao_val.x), has_geo);
-    wg_ao_zn[input.local] = select(vec4<f32>(0.0), vec4<f32>(lin_z, world_normal), has_geo);
-    workgroupBarrier();
-
     if (!in_valid) {
         return;
     }
@@ -398,39 +393,7 @@ fn compute(input: ComputeInput) {
         return;
     }
 
-    // 3x3 edge-aware spatial pre-filter on fresh raw RT GI samples before temporal accumulation
-    if (is_rt_gi_full) {
-        let lx = i32(input.local & 7u);
-        let ly = i32(input.local >> 3u);
-        let z_scale = max(lin_z * 0.08, 0.2);
-        var filt = vec4<f32>(0.0);
-        var w_sum = 0.0;
-        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-                let nx = lx + dx;
-                let ny = ly + dy;
-                if (nx < 0 || nx > 7 || ny < 0 || ny > 7) {
-                    continue;
-                }
-                let idx = u32(ny * 8 + nx);
-                let zn = wg_ao_zn[idx];
-                if (zn.x <= 0.0) {
-                    continue;
-                }
-                let kw = select(1.0, 0.65, dx != 0 || dy != 0) * select(1.0, 0.7, dx != 0 && dy != 0);
-                let zw = exp2(-4.0 * abs(zn.x - lin_z) / z_scale);
-                let nw = pow4(clamp01(dot(zn.yzw, world_normal)));
-                let w = kw * zw * nw;
-                filt += wg_ao_gi[idx] * w;
-                w_sum += w;
-            }
-        }
-        if (w_sum > 1e-4) {
-            filt *= rcp(w_sum);
-            gi_rgb = filt.rgb;
-            ao_val.x = clamp01(filt.a);
-        }
-    }
+    // Cross-tile age-adaptive SVGF À-Trous runs right after p3_ao in p3b..p3e (reusing bloom_0).
 
     // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245 + SVGF À-Trous feedback for RT GI)
     let max_accum = select(10.0, 15.5, is_rt_gi_full);

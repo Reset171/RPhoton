@@ -367,6 +367,36 @@ reads = ["frame_state_buf", "sky_map", "sky_sh_buf", "ao_history_previous", "ao_
 writes = ["ao_history", "ao_meta"]
 
 [[post]]
+name = "RT GI À-Trous pass 1 (stride 1)"
+file = "shaders/post/p3b_ao_atrous_s1.wgsl"
+files = ["shaders/post/ao_atrous_common.wgsl"]
+output = "bloom_0"
+scale = 0.5
+reads = ["ao_history", "ao_meta"]
+
+[[post]]
+name = "RT GI À-Trous pass 2 (stride 2)"
+file = "shaders/post/p3c_ao_atrous_s2.wgsl"
+files = ["shaders/post/ao_atrous_common.wgsl"]
+output = "ao_history"
+reads = ["ao_meta"]
+
+[[post]]
+name = "RT GI À-Trous pass 3 (stride 4)"
+file = "shaders/post/p3d_ao_atrous_s4.wgsl"
+files = ["shaders/post/ao_atrous_common.wgsl"]
+output = "bloom_0"
+scale = 0.5
+reads = ["ao_history", "ao_meta"]
+
+[[post]]
+name = "RT GI À-Trous pass 4 (stride 1 polish)"
+file = "shaders/post/p3e_ao_atrous_s1_final.wgsl"
+files = ["shaders/post/ao_atrous_common.wgsl"]
+output = "ao_history"
+reads = ["ao_meta"]
+
+[[post]]
 name = "Half-res volumetric fog"
 compute = true
 file = "shaders/post/p4_vl.wgsl"

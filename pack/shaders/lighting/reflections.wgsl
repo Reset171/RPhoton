@@ -137,9 +137,12 @@ fn trace_specular_ray(
         var rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
         if (mip_level > 0.5) {
             let l_rt = dot(rt_col, LUMINANCE_REC2020);
-            if (l_rt > 2.0) {
-                rt_col *= (2.0 + log2(1.0 + l_rt - 2.0)) / l_rt;
+            if (l_rt > 1.0) {
+                let ex = l_rt - 1.0;
+                rt_col *= (1.0 + 1.2 * (ex / (1.2 + ex))) / l_rt;
             }
+            // Gently soften high-contrast off-screen rough reflections (unfiltered RT hits).
+            rt_col *= mix(1.0, 0.62, linear_step(0.5, 4.5, mip_level));
         }
 
         // Hybrid screen reuse when the RT hit lies visibly on screen (preserves mip-5 prefilter & VL/entities)
@@ -202,8 +205,9 @@ fn trace_specular_ray(
         );
         if (mip_level > 0.5) {
             let l_ssr = dot(refl_working, LUMINANCE_REC2020);
-            if (l_ssr > 2.0) {
-                refl_working *= (2.0 + log2(1.0 + l_ssr - 2.0)) / l_ssr;
+            if (l_ssr > 1.0) {
+                let ex = l_ssr - 1.0;
+                refl_working *= (1.0 + 1.2 * (ex / (1.2 + ex))) / l_ssr;
             }
         }
 
@@ -272,50 +276,35 @@ fn get_specular_reflections_post(
     let v1 = v1_smith_ggx(NoV, alpha_sq);
     let bump_fade = select(1.0, linear_step(0.0, 0.18, raw_nv), roughness > 0.05);
 
-    let sample_count = select(1, select(SSR_RAY_COUNT, clamp(rt_reflection_samples, 1, 8), rt_refl), rough_pass);
-    let steps = select(SSR_INTERSECTION_STEPS_SMOOTH, SSR_INTERSECTION_STEPS_ROUGH, rough_pass);
-    var ray_seed = r2_seed(i32(frame.frame_index) * sample_count, vec2<f32>(blue_n, blue_n2));
-    var ray_dither = dither;
+    // Rough surfaces sample the prefiltered mip pyramid (refl_m2/refl_m4) via a single deterministic
+    // ray instead of per-frame stochastic GGX jitter, eliminating salt-and-pepper static on marble,
+    // terrazzo, and brushed metals in both RT and non-RT SSR while keeping mirrors crisp.
+    let ray_dir = reflect(world_dir, normal);
+    let NoL = dot(normal, ray_dir);
     var reflection = vec3<f32>(0.0);
-
-    // Unified single-call loop ensures only ONE written trace_layers call on Vulkan.
-    // Narrow the stochastic VNDF cone to match the prefiltered mip pyramid (prevents salt-and-pepper sand
-    // on un-denoised 2-4 spp rough RT/SSR hits while keeping crisp mirrors for roughness <= 0.05).
-    let sample_roughness = roughness * 0.35;
-    for (var i: i32 = 0; i < sample_count; i = i + 1) {
-        var ray_dir = reflect(world_dir, normal);
-        if (rough_pass) {
-            let micro_n = tbn * sample_ggx_vndf(tangent_view, vec2<f32>(sample_roughness), ray_seed);
-            ray_seed = r2_next(ray_seed);
-            ray_dir = reflect(world_dir, micro_n);
-        }
-        let NoL = dot(normal, ray_dir);
-        if (NoL < EPS) {
-            ray_dither = r1_next(ray_dither);
-            continue;
-        }
+    if (NoL >= EPS) {
+        let steps = select(SSR_INTERSECTION_STEPS_SMOOTH, SSR_INTERSECTION_STEPS_ROUGH, rough_pass);
         let radiance = trace_specular_ray(
             screen_pos,
             view_pos,
             scene_pos,
             normal,
             ray_dir,
-            ray_dither,
+            dither,
             skylight,
             steps,
             SSR_REFINEMENT_STEPS,
             mip_level
         );
-        ray_dither = r1_next(ray_dither);
         let brdf_weight = select(
             1.0,
-            min(2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS), 1.5),
+            min(2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS), 1.0),
             rough_pass
         );
-        reflection += radiance * fresnel * brdf_weight;
+        reflection = radiance * fresnel * brdf_weight;
     }
 
-    reflection *= rcp(f32(sample_count)) * bump_fade;
+    reflection *= bump_fade;
     if (!(reflection.x >= 0.0 && reflection.y >= 0.0 && reflection.z >= 0.0)) {
         return vec3<f32>(0.0);
     }
