@@ -242,34 +242,18 @@ fn unpack_surface_data(data: f32) -> SurfaceMeta {
     return SurfaceMeta(vec2<f32>(blk_l, sky_l), ssr_w, is_met, f0_v);
 }
 
-// Bit-packed ao_meta (r32uint):
-// - bits  0..17 (18b): lin_z (0..4095.984 blocks at 1/64 block = 1.56 cm precision)
-// - bits 18..23  (6b): pixel_age (0..15.75 frames at 0.25 step)
-// - bits 24..30  (7b): ssrt_vis (0..1 temporally filtered distant screen-space shadow)
-// - bit      31  (1b): ssrt_valid (1 if SSRT was evaluated for this pixel)
-fn pack_ao_meta_ssrt(lin_z: f32, pixel_age: f32, ssrt_vis: f32, ssrt_valid: bool) -> u32 {
-    let z_q = clamp(u32(round(clamp(lin_z, 0.0, 4095.984) * 64.0)), 0u, 0x3ffffu);
-    let age_q = clamp(u32(round(clamp(pixel_age, 0.0, 15.75) * 4.0)), 0u, 63u);
-    let vis_q = clamp(u32(round(clamp01(ssrt_vis) * 127.0)), 0u, 127u);
-    let v_bit = select(0u, 1u, ssrt_valid);
-    return z_q | (age_q << 18u) | (vis_q << 24u) | (v_bit << 31u);
-}
-
+// Capability-free 24+8 bit packing for ao_meta (r32uint): 24-bit lin_z (1/256 block precision
+// up to 65535 blocks) + 8-bit pixel_age (1/16 frame precision up to 15.9375 frames).
 fn pack_ao_meta(lin_z: f32, pixel_age: f32) -> u32 {
-    return pack_ao_meta_ssrt(lin_z, pixel_age, 1.0, false);
-}
-
-fn unpack_ao_meta_ssrt(packed: u32) -> vec4<f32> {
-    let lin_z = f32(packed & 0x3ffffu) * (1.0 / 64.0);
-    let age = f32((packed >> 18u) & 63u) * 0.25;
-    let vis = f32((packed >> 24u) & 127u) * (1.0 / 127.0);
-    let valid = f32((packed >> 31u) & 1u);
-    return vec4<f32>(lin_z, age, vis, valid);
+    let z_q = clamp(u32(round(clamp(lin_z, 0.0, 65535.0) * 256.0)), 0u, 0x00ffffffu);
+    let age_q = clamp(u32(round(clamp(pixel_age, 0.0, 15.9375) * 16.0)), 0u, 255u);
+    return z_q | (age_q << 24u);
 }
 
 fn unpack_ao_meta(packed: u32) -> vec2<f32> {
-    let u = unpack_ao_meta_ssrt(packed);
-    return u.xy;
+    let lin_z = f32(packed & 0x00ffffffu) * (1.0 / 256.0);
+    let age = f32((packed >> 24u) & 255u) * (1.0 / 16.0);
+    return vec2<f32>(lin_z, age);
 }
 
 // Reversed-Z linear view-space depth (positive blocks into scene)

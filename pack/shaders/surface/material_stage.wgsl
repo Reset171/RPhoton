@@ -11,26 +11,19 @@ fn displacement(input: DisplacementInput) -> f32 {
     return (1.0 - input.height) * pom_depth * 0.25;
 }
 
-// Reproject current world position and bilaterally upsample previous-frame half-res AO,
-// bent normal, and distant SSRT shadow visibility.
+// Reproject current world position and bilaterally upsample previous-frame half-res AO & bent normal
 fn sample_surface_ao(
     scene_pos: vec3<f32>,
     normal: vec3<f32>,
     ao_out: ptr<function, f32>,
     ambient_sss_out: ptr<function, f32>,
-    bent_normal_out: ptr<function, vec3<f32>>,
-    ssrt_vis_out: ptr<function, f32>,
-    ssrt_has_out: ptr<function, bool>
+    bent_normal_out: ptr<function, vec3<f32>>
 ) {
     *ao_out = 1.0;
     *ambient_sss_out = 0.0;
     *bent_normal_out = normal;
-    *ssrt_vis_out = 1.0;
-    *ssrt_has_out = false;
 
-    let want_ao = opt_shader_ao() != AO_MODE_NONE;
-    let want_ssrt = opt_shadow_ssrt();
-    if ((!want_ao && !want_ssrt) || frame.reset_reasons != 0u) {
+    if (opt_shader_ao() == AO_MODE_NONE || frame.reset_reasons != 0u) {
         return;
     }
 
@@ -57,31 +50,18 @@ fn sample_surface_ao(
 
     var upscaled = vec4<f32>(0.0);
     var w_sum = 0.0;
-    var ssrt_acc = 0.0;
-    var ssrt_w_sum = 0.0;
     for (var dy: i32 = 0; dy < 2; dy = dy + 1) {
         for (var dx: i32 = 0; dx < 2; dx = dx + 1) {
             let tt = clamp(i0 + vec2<i32>(dx, dy), vec2<i32>(0), max_t);
-            let m = unpack_ao_meta_ssrt(textureLoad(ao_meta_previous, tt, 0).x);
+            let m = unpack_ao_meta(textureLoad(ao_meta_previous, tt, 0).x);
             let bil = select(1.0 - f.x, f.x, dx == 1) * select(1.0 - f.y, f.y, dy == 1);
             let w = select(0.0, exp2(-10.0 * abs(m.x - cur_lin_z)) * bil, m.y > 0.0);
-            if (want_ao) {
-                upscaled += textureLoad(ao_history_previous, tt, 0) * w;
-            }
+            upscaled += textureLoad(ao_history_previous, tt, 0) * w;
             w_sum += w;
-            if (want_ssrt && m.w > 0.5) {
-                ssrt_acc += m.z * w;
-                ssrt_w_sum += w;
-            }
         }
     }
 
-    if (want_ssrt && ssrt_w_sum > 1e-4) {
-        *ssrt_vis_out = clamp01(ssrt_acc * rcp(ssrt_w_sum));
-        *ssrt_has_out = true;
-    }
-
-    if (!want_ao || w_sum <= 1e-4) {
+    if (w_sum <= 1e-4) {
         return;
     }
 
@@ -527,14 +507,12 @@ fn material(input: MaterialInput) -> Surface {
         );
     }
 
-    // Temporally accumulated GTAO / SSAO + bent normal + distant SSRT shadow visibility
+    // Temporally accumulated GTAO / SSAO + bent normal
     var ao = 1.0;
     var ambient_sss = 0.0;
     var bent_normal = normal;
-    var ssrt_vis = 1.0;
-    var ssrt_has = false;
     if (!input.translucent) {
-        sample_surface_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal, &ssrt_vis, &ssrt_has);
+        sample_surface_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal);
     }
 
     // Lighting dot products
@@ -549,7 +527,6 @@ fn material(input: MaterialInput) -> Surface {
     var shadows_col = vec3<f32>(1.0);
     var shadow_dist_fade = 1.0;
     var sss_depth = 0.0;
-    let use_ssrt = opt_shadow_ssrt();
 
     if (frame.dimension != -1) {
         shadows_col = vec3<f32>(0.0);
@@ -568,23 +545,13 @@ fn material(input: MaterialInput) -> Surface {
                     &sss_d_near
                 );
             }
-            var sh_distant = get_lightmap_shadows(light_levels.y);
-            var sss_d_distant = 0.0;
-            if (use_ssrt) {
-                let leak_prev = get_lightmap_light_leak_prevention(light_levels.y);
-                if (ssrt_has) {
-                    sh_distant = ssrt_vis * leak_prev;
-                    sss_d_distant = select(mix(0.6, 0.0, ssrt_vis), -1.0, ssrt_vis < 0.05);
-                } else {
-                    sh_distant = mix(sh_distant, leak_prev, 0.5);
-                }
-            }
+            let sh_distant = get_lightmap_shadows(light_levels.y);
             shadows_col = mix(sh_near, vec3<f32>(sh_distant), clamp01(shadow_dist_fade));
-            sss_depth = mix(sss_d_near, sss_d_distant, clamp01(shadow_dist_fade));
+            sss_depth = mix(sss_d_near, 0.0, clamp01(shadow_dist_fade));
         }
     }
 
-    // Diffuse lighting (match Photon d4_deferred_shading.fsh:562-566: pass 0.0 when SHADOW_SSRT is active)
+    // Diffuse lighting
     var color = get_diffuse_lighting(
         mat,
         scene_pos,
@@ -597,7 +564,7 @@ fn material(input: MaterialInput) -> Surface {
         ambient_sss,
         sss_depth,
         cloud_sh,
-        select(shadow_dist_fade, 0.0, use_ssrt),
+        shadow_dist_fade,
         input.colored_light,
         NoL,
         LoV

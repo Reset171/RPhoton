@@ -221,66 +221,6 @@ fn compute_ssao(
     return cube(clamp01(1.0 - ao * rcp(f32(SSAO_STEPS))));
 }
 
-// Distant screen-space shadows (1:1 with Photon include/lighting/shadows/ssrt.glsl, reversed-Z)
-fn compute_ssrt_shadow(
-    screen_pos: vec3<f32>,
-    view_pos: vec3<f32>,
-    view_light_dir: vec3<f32>,
-    dither: f32,
-    full_dims: vec2<i32>,
-    full_dims_f: vec2<f32>,
-    px_size: vec2<f32>
-) -> f32 {
-    const STEP_RATIO: f32 = 2.0;
-    const Z_TOLERANCE: f32 = 10.0;
-
-    let end_screen = view_to_screen_pos_mat(
-        frame.projection,
-        view_pos + view_light_dir,
-        frame.jitter,
-        true
-    );
-    let ray_dir_screen = normalize_safe3(end_screen - screen_pos);
-    if (length_squared3(ray_dir_screen) < 1e-8) {
-        return 1.0;
-    }
-
-    let edge = select(vec3<f32>(0.0), vec3<f32>(1.0), ray_dir_screen >= vec3<f32>(0.0));
-    let safe_dir = select(ray_dir_screen, vec3<f32>(1e-6), abs(ray_dir_screen) < vec3<f32>(1e-6));
-    let t_edge = abs((edge - screen_pos) / safe_dir);
-    var ray_length = min(min(t_edge.x, t_edge.y), t_edge.z);
-    ray_length = min(ray_length, max(0.1, exp(-max0(length(view_pos) * 0.025 - 1.0))));
-
-    let init_scale = (STEP_RATIO - 1.0) / (pow(STEP_RATIO, f32(SHADOW_SSRT_STEPS)) - 1.0);
-    var step_length = ray_length * init_scale;
-
-    // 2 full-res pixel offset prevents self-intersection on half-res distant slopes
-    var ray_pos = screen_pos + (2.0 * length(px_size)) * ray_dir_screen;
-    let max_t = full_dims - vec2<i32>(1);
-
-    for (var i: i32 = 0; i < SHADOW_SSRT_STEPS; i = i + 1) {
-        step_length *= STEP_RATIO;
-        let ray_step = ray_dir_screen * step_length;
-        let dithered_pos = ray_pos + dither * ray_step;
-        ray_pos += ray_step;
-
-        if (any(dithered_pos < vec3<f32>(0.0)) || any(dithered_pos > vec3<f32>(1.0))) {
-            break;
-        }
-
-        let texel = clamp(vec2<i32>(dithered_pos.xy * full_dims_f), vec2<i32>(0), max_t);
-        let s_depth = textureLoad(opaque_depth, texel, 0);
-        if (s_depth > 0.0 && s_depth > dithered_pos.z) {
-            let z_ray = screen_depth_to_linear_z(frame.projection_inverse, dithered_pos.z);
-            let z_sample = screen_depth_to_linear_z(frame.projection_inverse, s_depth);
-            if (abs(Z_TOLERANCE - (z_ray - z_sample)) < Z_TOLERANCE) {
-                return 0.0;
-            }
-        }
-    }
-    return 1.0;
-}
-
 fn compute(input: ComputeInput) {
     if (!input.in_bounds) {
         return;
@@ -336,21 +276,6 @@ fn compute(input: ComputeInput) {
         bent_view = view_normal;
     }
 
-    var ssrt_vis = 1.0;
-    var ssrt_valid = false;
-    if (opt_shadow_ssrt() && frame.dimension != -1) {
-        let eff_sh_dist = min(select(frame.render_distance, frame.shadow_distance, shadows && frame.has_shadow == 1u), frame.render_distance);
-        let dist_sq = length_squared3(scene_pos);
-        if (!shadows || frame.has_shadow == 0u || dist_sq > sqr(eff_sh_dist * 0.70)) {
-            let view_light_dir = normalize_safe3((frame.view * vec4<f32>(frame.light_direction, 0.0)).xyz);
-            ssrt_vis = compute_ssrt_shadow(
-                screen_pos, view_pos, view_light_dir, dither.x,
-                full_dims, full_dims_f, px_size
-            );
-            ssrt_valid = true;
-        }
-    }
-
     // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245, seam-free view-space bent normal)
     const MAX_ACCUM_FRAMES: f32 = 10.0;
     const DEPTH_REJ_STRENGTH: f32 = 16.0;
@@ -373,7 +298,7 @@ fn compute(input: ComputeInput) {
             vec4<f32>(0.0)
         );
         let prev_t = clamp(vec2<i32>(prev_screen.xy * half_dims_f), vec2<i32>(0), half_dims - vec2<i32>(1));
-        let ao_m = unpack_ao_meta_ssrt(textureLoad(ao_meta_previous, prev_t, 0).x);
+        let ao_m = unpack_ao_meta(textureLoad(ao_meta_previous, prev_t, 0).x);
         let hist_lin_z = ao_m.x;
         var pixel_age = min(ao_m.y, MAX_ACCUM_FRAMES);
 
@@ -407,9 +332,6 @@ fn compute(input: ComputeInput) {
 
             ao_val = mix(ao_val, clamp01_2(history.xy), history_weight);
             bent_view = normalize_safe3(slerp(bent_view, hist_bent_view, history_weight));
-            if (ssrt_valid && ao_m.w > 0.5) {
-                ssrt_vis = mix(ssrt_vis, ao_m.z, min(history_weight, 0.75));
-            }
             out_age = pixel_age + 1.0;
         }
     }
@@ -419,6 +341,6 @@ fn compute(input: ComputeInput) {
     textureStore(
         ao_meta,
         half_texel,
-        vec4<u32>(pack_ao_meta_ssrt(lin_z, out_age, ssrt_vis, ssrt_valid), 0u, 0u, 0u)
+        vec4<u32>(pack_ao_meta(lin_z, out_age), 0u, 0u, 0u)
     );
 }

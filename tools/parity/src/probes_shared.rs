@@ -531,7 +531,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }
 
 #[test]
-fn probe_biome_classification_and_ao_meta_ssrt() {
+fn probe_biome_classification_and_ao_meta() {
     let runner = GpuParityRunner::new().expect("wgpu parity runner");
     // Each vec4 = (temperature, downfall, precipitation_f, sky_r_over_b)
     let inputs: Vec<Vec4f> = [
@@ -564,12 +564,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let bs = compute_biome_state(x.x, x.y, u32(x.z + 0.5), 0.0, 70.0, 1.0, sky, 63.0);
     let cat_id = bs.temperate * 0.0 + bs.arid * 1.0 + bs.snowy * 2.0 + bs.taiga * 3.0
         + bs.jungle * 4.0 + bs.swamp * 5.0 + bs.pale_garden * 6.0;
-    let packed = pack_ao_meta_ssrt(180.5 + f32(i) * 12.25, 6.5, 0.25 + f32(i) * 0.06, (i & 1u) == 0u);
-    let u = unpack_ao_meta_ssrt(packed);
-    out_buf[i] = vec4<f32>(cat_id, u.x, u.z, u.w);
+    let packed = pack_ao_meta(180.5 + f32(i) * 12.25, 6.5 + f32(i) * 0.25);
+    let u = unpack_ao_meta(packed);
+    out_buf[i] = vec4<f32>(cat_id, u.x, u.y, 0.0);
 }}"#
     );
-    let out = runner.run_wgsl(&wgsl, &inputs).expect("WGSL biome + ao_meta_ssrt probe");
+    let out = runner.run_wgsl(&wgsl, &inputs).expect("WGSL biome + ao_meta probe");
     let expected_cats = [5.0, 4.0, 4.0, 0.0, 6.0, 0.0, 3.0, 3.0, 2.0, 1.0, 0.0];
     for (idx, (got, &exp_cat)) in out.iter().zip(expected_cats.iter()).enumerate() {
         let g = got.v;
@@ -579,10 +579,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             g[0]
         );
         let exp_z = 180.5 + (idx as f32) * 12.25;
-        let exp_vis = 0.25 + (idx as f32) * 0.06;
-        let exp_valid = if idx % 2 == 0 { 1.0 } else { 0.0 };
-        assert!((g[1] - exp_z).abs() < 0.05, "ao_meta z case {idx}: got {}", g[1]);
-        assert!((g[2] - exp_vis).abs() < 0.015, "ao_meta ssrt_vis case {idx}: got {}", g[2]);
-        assert!((g[3] - exp_valid).abs() < 1e-4, "ao_meta ssrt_valid case {idx}: got {}", g[3]);
+        let exp_age = 6.5 + (idx as f32) * 0.25;
+        assert!((g[1] - exp_z).abs() < 0.01, "ao_meta z case {idx}: got {}", g[1]);
+        assert!((g[2] - exp_age).abs() < 0.07, "ao_meta age case {idx}: got {}", g[2]);
     }
 }
