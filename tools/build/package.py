@@ -160,6 +160,18 @@ def verify_hshader_archive(archive_path: Path) -> dict[str, int]:
 _SECTION_HEADER_RE = re.compile(r"^\s*(\[\[?[^\]]+\]?\])\s*(?:#.*)?$")
 _ID_LINE_RE = re.compile(r'^(\s*id\s*=\s*)"([^"]+)"(\s*(?:#.*)?)$')
 _NAME_LINE_RE = re.compile(r'^(\s*name\s*=\s*)"((?:[^"\\]|\\.)*)"(\s*(?:#.*)?)$')
+_DESC_LINE_RE = re.compile(r'^(\s*description\s*=\s*)"((?:[^"\\]|\\.)*)"(\s*(?:#.*)?)$')
+_DEFAULT_LINE_RE = re.compile(r'^(\s*default\s*=\s*)"((?:[^"\\]|\\.)*)"(\s*(?:#.*)?)$')
+_VALUES_LINE_RE = re.compile(r'^(\s*values\s*=\s*)(\[[^\n]*\])(\s*(?:#.*)?)$')
+
+
+def _replace_toml_str_line(line: str, regex: re.Pattern[str], value: str) -> str:
+    nl = "\n" if line.endswith("\n") else ""
+    body = line[:-1] if nl else line
+    m = regex.match(body)
+    if not m:
+        return line
+    return f"{m.group(1)}{json.dumps(value, ensure_ascii=False)}{m.group(3)}{nl}"
 
 
 def load_lang_map(lang: str, lang_dir: Path = LANG_DIR) -> dict[str, str]:
@@ -181,10 +193,14 @@ def localize_manifest_text(
     *,
     pack_name_suffix: str | None = None,
 ) -> str:
-    """Replace display `name` fields in top-level, `[[options]]`, and `[[pages]]` only.
+    """Replace display `name`, `description`, and translated choice `values` labels.
 
-    Leaves `id`, `default`, `values`, comments, and formatting untouched.
+    Choice options are saved by numeric index in Horizon, so translating non-numeric
+    display labels (with `default` remapped to the same index) preserves option contracts.
+    Numeric choices (such as `shadow_resolution` / `shadow_distance`) remain untouched.
     """
+    orig = tomllib.loads(toml_text)
+    orig_opts = {o["id"]: o for o in orig.get("options", [])}
     lines = toml_text.splitlines(keepends=True)
     header_idxs = [i for i, line in enumerate(lines) if _SECTION_HEADER_RE.match(line)]
     bounds = [0, *header_idxs, len(lines)]
@@ -202,18 +218,14 @@ def localize_manifest_text(
             body_start = start + 1
 
         if section == "top":
-            if not pack_name_suffix:
-                continue
             for i in range(body_start, end):
-                line = lines[i]
-                nl = "\n" if line.endswith("\n") else ""
-                body = line[:-1] if nl else line
+                body = lines[i].rstrip("\r\n")
                 nm = _NAME_LINE_RE.match(body)
-                if nm:
+                if nm and pack_name_suffix:
                     base_name = json.loads(f'"{nm.group(2)}"')
-                    new_name = json.dumps(f"{base_name} ({pack_name_suffix})", ensure_ascii=False)
-                    lines[i] = f"{nm.group(1)}{new_name}{nm.group(3)}{nl}"
-                    break
+                    lines[i] = _replace_toml_str_line(lines[i], _NAME_LINE_RE, f"{base_name} ({pack_name_suffix})")
+                elif _DESC_LINE_RE.match(body) and lang_map.get("desc.pack"):
+                    lines[i] = _replace_toml_str_line(lines[i], _DESC_LINE_RE, lang_map["desc.pack"])
             continue
 
         if section not in ("[[options]]", "[[pages]]"):
@@ -221,6 +233,9 @@ def localize_manifest_text(
         prefix = "option" if section == "[[options]]" else "page"
         entry_id: str | None = None
         name_idx: int | None = None
+        desc_idx: int | None = None
+        values_idx: int | None = None
+        default_idx: int | None = None
         for i in range(body_start, end):
             body = lines[i].rstrip("\r\n")
             im = _ID_LINE_RE.match(body)
@@ -228,33 +243,73 @@ def localize_manifest_text(
                 entry_id = im.group(2)
             if name_idx is None and _NAME_LINE_RE.match(body):
                 name_idx = i
-        if entry_id is None or name_idx is None:
+            if desc_idx is None and _DESC_LINE_RE.match(body):
+                desc_idx = i
+            if values_idx is None and _VALUES_LINE_RE.match(body):
+                values_idx = i
+            if default_idx is None and _DEFAULT_LINE_RE.match(body):
+                default_idx = i
+        if entry_id is None:
             continue
         translated = lang_map.get(f"{prefix}.{entry_id}")
-        if not translated:
-            continue
-        line = lines[name_idx]
-        nl = "\n" if line.endswith("\n") else ""
-        body = line[:-1] if nl else line
-        nm = _NAME_LINE_RE.match(body)
-        if nm:
-            lines[name_idx] = f"{nm.group(1)}{json.dumps(translated, ensure_ascii=False)}{nm.group(3)}{nl}"
+        if name_idx is not None and translated:
+            lines[name_idx] = _replace_toml_str_line(lines[name_idx], _NAME_LINE_RE, translated)
+        desc_key = f"desc.{prefix}.{entry_id}"
+        if desc_idx is not None and lang_map.get(desc_key):
+            lines[desc_idx] = _replace_toml_str_line(lines[desc_idx], _DESC_LINE_RE, lang_map[desc_key])
+        if prefix == "option" and values_idx is not None and entry_id in orig_opts:
+            orig_values = orig_opts[entry_id].get("values")
+            if isinstance(orig_values, list) and orig_values:
+                keys = [f"value.{entry_id}.{idx}" for idx in range(len(orig_values))]
+                if all(lang_map.get(k) for k in keys):
+                    new_values = [lang_map[k] for k in keys]
+                    if len(set(new_values)) != len(new_values):
+                        raise ValueError(f"Duplicate localized values for option {entry_id}: {new_values}")
+                    nl = "\n" if lines[values_idx].endswith("\n") else ""
+                    vm = _VALUES_LINE_RE.match(lines[values_idx].rstrip("\r\n"))
+                    if vm:
+                        arr_text = json.dumps(new_values, ensure_ascii=False)
+                        lines[values_idx] = f"{vm.group(1)}{arr_text}{vm.group(3)}{nl}"
+                    orig_default = orig_opts[entry_id].get("default")
+                    if default_idx is not None and orig_default in orig_values:
+                        def_pos = orig_values.index(orig_default)
+                        lines[default_idx] = _replace_toml_str_line(
+                            lines[default_idx], _DEFAULT_LINE_RE, new_values[def_pos]
+                        )
 
     result = "".join(lines)
-    orig = tomllib.loads(toml_text)
     parsed = tomllib.loads(result)
+    if lang_map.get("desc.pack") and parsed.get("description") != lang_map["desc.pack"]:
+        raise ValueError(f"Failed to localize desc.pack: got {parsed.get('description')!r}")
     for opt_o, opt_p in zip(orig.get("options", []), parsed.get("options", [])):
-        key = f"option.{opt_o['id']}"
-        expected = lang_map.get(key, opt_o["name"])
+        oid = opt_o["id"]
+        expected = lang_map.get(f"option.{oid}", opt_o["name"])
         if opt_p["name"] != expected:
-            raise ValueError(f"Failed to localize {key}: got {opt_p['name']!r}, expected {expected!r}")
-        if opt_p.get("values") != opt_o.get("values") or opt_p.get("default") != opt_o.get("default"):
-            raise ValueError(f"Localization unexpectedly altered option contract for {opt_o['id']}")
+            raise ValueError(f"Failed to localize option.{oid}: got {opt_p['name']!r}, expected {expected!r}")
+        if opt_o.get("description"):
+            exp_desc = lang_map.get(f"desc.option.{oid}", opt_o["description"])
+            if opt_p.get("description") != exp_desc:
+                raise ValueError(f"Failed to localize desc.option.{oid}: got {opt_p.get('description')!r}")
+        orig_vals = opt_o.get("values")
+        if isinstance(orig_vals, list) and orig_vals:
+            val_keys = [f"value.{oid}.{idx}" for idx in range(len(orig_vals))]
+            exp_vals = [lang_map[k] for k in val_keys] if all(lang_map.get(k) for k in val_keys) else orig_vals
+            if opt_p.get("values") != exp_vals:
+                raise ValueError(f"Localized values mismatch for {oid}: {opt_p.get('values')!r} != {exp_vals!r}")
+            exp_default = exp_vals[orig_vals.index(opt_o["default"])]
+            if opt_p.get("default") != exp_default:
+                raise ValueError(f"Localized default mismatch for {oid}: {opt_p.get('default')!r} != {exp_default!r}")
+        elif opt_p.get("default") != opt_o.get("default"):
+            raise ValueError(f"Localization unexpectedly altered default for {oid}")
     for pg_o, pg_p in zip(orig.get("pages", []), parsed.get("pages", [])):
-        key = f"page.{pg_o['id']}"
-        expected = lang_map.get(key, pg_o["name"])
+        pid = pg_o["id"]
+        expected = lang_map.get(f"page.{pid}", pg_o["name"])
         if pg_p["name"] != expected:
-            raise ValueError(f"Failed to localize {key}: got {pg_p['name']!r}, expected {expected!r}")
+            raise ValueError(f"Failed to localize page.{pid}: got {pg_p['name']!r}, expected {expected!r}")
+        if pg_o.get("description"):
+            exp_desc = lang_map.get(f"desc.page.{pid}", pg_o["description"])
+            if pg_p.get("description") != exp_desc:
+                raise ValueError(f"Failed to localize desc.page.{pid}: got {pg_p.get('description')!r}")
     return result
 
 

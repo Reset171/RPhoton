@@ -142,16 +142,33 @@ class TestManifestLocalization(unittest.TestCase):
         import tomllib
 
         raw = (PACK_DIR / "horizon-shaders.toml").read_text(encoding="utf-8")
+        orig = tomllib.loads(raw)
         ru = load_lang_map("ru")
         out = localize_manifest_text(raw, ru, pack_name_suffix="RU")
         parsed = tomllib.loads(out)
         self.assertEqual(parsed["name"], "RPhoton (RU)")
+        self.assertEqual(parsed["description"], ru["desc.pack"])
         self.assertEqual(len(parsed["options"]), 123)
         self.assertEqual(len(parsed["pages"]), 15)
-        for opt in parsed["options"]:
-            self.assertEqual(opt["name"], ru[f"option.{opt['id']}"])
-        for pg in parsed["pages"]:
-            self.assertEqual(pg["name"], ru[f"page.{pg['id']}"])
+        for opt_o, opt in zip(orig["options"], parsed["options"]):
+            oid = opt["id"]
+            self.assertEqual(opt["name"], ru[f"option.{oid}"])
+            if opt_o.get("description"):
+                self.assertEqual(opt["description"], ru[f"desc.option.{oid}"])
+            orig_vals = opt_o.get("values")
+            if isinstance(orig_vals, list):
+                if all(v.isdigit() for v in orig_vals):
+                    self.assertEqual(opt["values"], orig_vals)
+                else:
+                    exp_vals = [ru[f"value.{oid}.{i}"] for i in range(len(orig_vals))]
+                    self.assertEqual(opt["values"], exp_vals)
+                    self.assertEqual(opt["values"].index(opt["default"]), orig_vals.index(opt_o["default"]))
+        for pg_o, pg in zip(orig["pages"], parsed["pages"]):
+            pid = pg["id"]
+            self.assertEqual(pg["name"], ru[f"page.{pid}"])
+            if pg_o.get("description"):
+                self.assertEqual(pg["description"], ru[f"desc.page.{pid}"])
+        self.assertEqual(ru["page.custom"], "Свои")
 
 
 if __name__ == "__main__":
