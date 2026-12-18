@@ -428,8 +428,9 @@ fn compute(input: ComputeInput) {
 
     let bg_surf = bitcast<vec4<f32>>(textureLoad(scene_surface, view_texel, 0));
     var skylight = 1.0;
-    if (bg_surf.w > 0.0) {
-        skylight = unpack_surface_data(bg_surf.w).light_levels.y;
+    // scene_surface layout: x=normal, y=smoothness, z=packed data ([1.0, 2.0)), w=depth
+    if (bg_surf.w > 0.0 && bg_surf.z >= 1.0 && bg_surf.z < 2.0) {
+        skylight = unpack_surface_data(bg_surf.z).light_levels.y;
     }
 
     let world_start = frame.camera_position;

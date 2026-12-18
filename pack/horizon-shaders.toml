@@ -1013,36 +1013,19 @@ blocks = ["nether_portal"]
 # --------------------
 #   Particle Lights
 # --------------------
-
-[[particle_lights]]
-particles = ["flame", "small_flame"]
-color = [1.0, 0.65, 0.28]
-reach = 5.0
-
-[[particle_lights]]
-particles = ["soul_fire_flame"]
-color = [0.45, 0.82, 1.0]
-reach = 5.0
-
-[[particle_lights]]
-particles = ["lava"]
-color = [1.0, 0.45, 0.15]
-reach = 4.0
-
-[[particle_lights]]
-particles = ["end_rod"]
-color = [0.95, 0.95, 1.0]
-reach = 4.5
+# Static block emitters (torches, lanterns, campfires, lava, end rods) are already handled by
+# [[lights]] (block_light_color + ray_lights_near with full wall/roof occlusion). Keep only
+# free-flying luminous particles here so indoor torch flames never bleed through roofs/walls.
 
 [[particle_lights]]
 particles = ["glow"]
 color = [0.45, 0.95, 0.85]
-reach = 4.0
+reach = 3.0
 
 [[particle_lights]]
 particles = ["firefly"]
 color = [0.90, 0.95, 0.45]
-reach = 4.0
+reach = 3.0
 
 # ---------------------
 #   Entity Materials

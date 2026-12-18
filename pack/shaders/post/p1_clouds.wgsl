@@ -126,5 +126,5 @@ fn compute(input: ComputeInput) {
     let safe_rgb = clamp(clouds.rgb, vec3<f32>(0.0), vec3<f32>(65000.0));
     let safe_a = clamp01(clouds.w);
     textureStore(clouds_raw, texel, vec4<f32>(safe_rgb, safe_a));
-    textureStore(clouds_raw_data, texel, vec4<f32>(clamp(apparent_dist, 0.0, 65000.0), clamp(ambient_scat, 0.0, 65000.0), 0.0, 0.0));
+    textureStore(clouds_raw_data, texel, vec4<f32>(clamp(apparent_dist, 0.0, 32000.0), clamp(ambient_scat, 0.0, 32000.0), 0.0, 0.0));
 }

@@ -73,7 +73,7 @@ fn compute(input: ComputeInput) {
     if (frame.dimension == -1 || frame.dimension == 1) {
         textureStore(clouds_history, dst_texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         if (write_half) {
-            textureStore(clouds_data, half_texel, vec4<f32>(65000.0, 0.0, 0.0, max_depth_2x2));
+            textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, max_depth_2x2));
         }
         return;
     }
@@ -99,10 +99,10 @@ fn compute(input: ComputeInput) {
     var closest_distance = apparent_distance;
     if (!history_reset) {
         let prev_d = textureGather(0, clouds_data_previous, nearest_sampler, uv);
-        let d0 = select(65000.0, prev_d.x, prev_d.x > 0.0);
-        let d1 = select(65000.0, prev_d.y, prev_d.y > 0.0);
-        let d2 = select(65000.0, prev_d.z, prev_d.z > 0.0);
-        let d3 = select(65000.0, prev_d.w, prev_d.w > 0.0);
+        let d0 = select(32000.0, prev_d.x, prev_d.x > 0.0);
+        let d1 = select(32000.0, prev_d.y, prev_d.y > 0.0);
+        let d2 = select(32000.0, prev_d.z, prev_d.z > 0.0);
+        let d3 = select(32000.0, prev_d.w, prev_d.w > 0.0);
         closest_distance = min(apparent_distance, min(min(d0, d1), min(d2, d3)));
     }
 
@@ -112,19 +112,19 @@ fn compute(input: ComputeInput) {
         if (view_dist_sq < sqr(closest_distance)) {
             textureStore(clouds_history, dst_texel, current);
             if (write_half) {
-                textureStore(clouds_data, half_texel, vec4<f32>(65000.0, 0.0, 0.0, max_depth_2x2));
+                textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, max_depth_2x2));
             }
             return;
         }
     }
 
-    // Reproject clouds to previous frame
+    // Reproject clouds to previous frame (reproject_clouds_uv returns -1.0 when prev_clip.w <= 1e-6;
+    // do NOT reject reproj.z < 0.0 because clouds beyond far_plane project to negative reversed-Z!)
     let reproj = reproject_clouds_uv(uv, closest_distance, daylight_cycle_on);
     let previous_uv = reproj.xy;
 
     var disocclusion = history_reset
-        || (previous_uv.x < 0.0 || previous_uv.x > 1.0 || previous_uv.y < 0.0 || previous_uv.y > 1.0)
-        || (reproj.z < 0.0);
+        || (previous_uv.x < 0.0 || previous_uv.x > 1.0 || previous_uv.y < 0.0 || previous_uv.y > 1.0);
 
     var history = current;
     var history_data = vec4<f32>(apparent_distance, 0.0, ambient_scattering, 0.0);
@@ -136,8 +136,8 @@ fn compute(input: ComputeInput) {
         );
         history_data = textureSampleLevel(clouds_data_previous, linear_sampler, previous_uv, 0.0);
 
-        // Previous-frame closest terrain depth check (reversed-Z: > 0 means terrain)
-        let prev_depth = history_data.w;
+        // Previous-frame closest terrain depth check via nearest_sampler (avoid smearing horizon terrain into sky)
+        let prev_depth = textureSampleLevel(clouds_data_previous, nearest_sampler, previous_uv, 0.0).w;
         if (prev_depth > 0.0) {
             let prev_view = screen_to_view_pos_mat(
                 frame.projection_inverse,
@@ -213,6 +213,6 @@ fn compute(input: ComputeInput) {
         let out_dist = mix(apparent_distance, apparent_distance_history, history_weight);
         let out_age = min(pixel_age + 1.0, CLOUDS_ACCUMULATION_LIMIT);
         let out_amb = mix(ambient_scattering, history_data.z, history_weight);
-        textureStore(clouds_data, half_texel, vec4<f32>(clamp(out_dist, 0.0, 65000.0), out_age, clamp(out_amb, 0.0, 65000.0), max_depth_2x2));
+        textureStore(clouds_data, half_texel, vec4<f32>(clamp(out_dist, 0.0, 32000.0), out_age, clamp(out_amb, 0.0, 32000.0), max_depth_2x2));
     }
 }

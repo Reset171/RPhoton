@@ -14,6 +14,7 @@ __pycache__/
 
 # Local caches, logs, and temporary files
 .local/
+.baton/
 *.log
 *.tmp
 .DS_Store

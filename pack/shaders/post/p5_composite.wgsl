@@ -167,8 +167,9 @@ fn post(input: PostInput) -> vec4<f32> {
         var light_levels = vec2<f32>(0.0, 1.0);
         if (!surf.present) {
             let bg_surf = bitcast<vec4<f32>>(textureLoad(scene_surface, vec2<i32>(input.pixel), 0));
-            if (bg_surf.w > 0.0) {
-                light_levels = unpack_surface_data(bg_surf.w).light_levels;
+            // scene_surface layout: x=normal, y=smoothness, z=packed data ([1.0, 2.0)), w=depth
+            if (bg_surf.w > 0.0 && bg_surf.z >= 1.0 && bg_surf.z < 2.0) {
+                light_levels = unpack_surface_data(bg_surf.z).light_levels;
             }
         }
 
