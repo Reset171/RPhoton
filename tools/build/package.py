@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
@@ -17,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PACK_DIR = ROOT / "pack"
 DIST_DIR = ROOT / "dist"
+LANG_DIR = ROOT / "lang"
+LANG_FILES = {"en": LANG_DIR / "en_us.json", "ru": LANG_DIR / "ru_ru.json"}
 DEFAULT_PACK_ID = "rphoton"
 MAX_WGSL_BYTES = 256 << 10
 MAX_OTHER_BYTES = 1 << 20
@@ -154,25 +157,151 @@ def verify_hshader_archive(archive_path: Path) -> dict[str, int]:
     return {"files": file_count, "uncompressed_bytes": total, "compressed_bytes": archive_path.stat().st_size}
 
 
-def build_hshader(pack_dir: Path = PACK_DIR, out_dir: Path = DIST_DIR) -> tuple[Path, dict]:
-    """Check and build `rphoton-<version>.hshader` into `out_dir`."""
+_SECTION_HEADER_RE = re.compile(r"^\s*(\[\[?[^\]]+\]?\])\s*(?:#.*)?$")
+_ID_LINE_RE = re.compile(r'^(\s*id\s*=\s*)"([^"]+)"(\s*(?:#.*)?)$')
+_NAME_LINE_RE = re.compile(r'^(\s*name\s*=\s*)"((?:[^"\\]|\\.)*)"(\s*(?:#.*)?)$')
+
+
+def load_lang_map(lang: str, lang_dir: Path = LANG_DIR) -> dict[str, str]:
+    """Load `en` (`en_us.json`) or `ru` (`ru_ru.json`) translation dictionary."""
+    if lang == "en":
+        path = lang_dir / "en_us.json"
+    elif lang == "ru":
+        path = lang_dir / "ru_ru.json"
+    else:
+        raise ValueError(f"Unsupported lang {lang!r}; expected 'en' or 'ru'")
+    if not path.is_file():
+        raise FileNotFoundError(f"Localization file missing at {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def localize_manifest_text(
+    toml_text: str,
+    lang_map: dict[str, str],
+    *,
+    pack_name_suffix: str | None = None,
+) -> str:
+    """Replace display `name` fields in top-level, `[[options]]`, and `[[pages]]` only.
+
+    Leaves `id`, `default`, `values`, comments, and formatting untouched.
+    """
+    lines = toml_text.splitlines(keepends=True)
+    header_idxs = [i for i, line in enumerate(lines) if _SECTION_HEADER_RE.match(line)]
+    bounds = [0, *header_idxs, len(lines)]
+
+    for b_idx in range(len(bounds) - 1):
+        start, end = bounds[b_idx], bounds[b_idx + 1]
+        if start >= end:
+            continue
+        if b_idx == 0:
+            section = "top"
+            body_start = start
+        else:
+            m = _SECTION_HEADER_RE.match(lines[start])
+            section = m.group(1) if m else ""
+            body_start = start + 1
+
+        if section == "top":
+            if not pack_name_suffix:
+                continue
+            for i in range(body_start, end):
+                line = lines[i]
+                nl = "\n" if line.endswith("\n") else ""
+                body = line[:-1] if nl else line
+                nm = _NAME_LINE_RE.match(body)
+                if nm:
+                    base_name = json.loads(f'"{nm.group(2)}"')
+                    new_name = json.dumps(f"{base_name} ({pack_name_suffix})", ensure_ascii=False)
+                    lines[i] = f"{nm.group(1)}{new_name}{nm.group(3)}{nl}"
+                    break
+            continue
+
+        if section not in ("[[options]]", "[[pages]]"):
+            continue
+        prefix = "option" if section == "[[options]]" else "page"
+        entry_id: str | None = None
+        name_idx: int | None = None
+        for i in range(body_start, end):
+            body = lines[i].rstrip("\r\n")
+            im = _ID_LINE_RE.match(body)
+            if im and entry_id is None:
+                entry_id = im.group(2)
+            if name_idx is None and _NAME_LINE_RE.match(body):
+                name_idx = i
+        if entry_id is None or name_idx is None:
+            continue
+        translated = lang_map.get(f"{prefix}.{entry_id}")
+        if not translated:
+            continue
+        line = lines[name_idx]
+        nl = "\n" if line.endswith("\n") else ""
+        body = line[:-1] if nl else line
+        nm = _NAME_LINE_RE.match(body)
+        if nm:
+            lines[name_idx] = f"{nm.group(1)}{json.dumps(translated, ensure_ascii=False)}{nm.group(3)}{nl}"
+
+    result = "".join(lines)
+    orig = tomllib.loads(toml_text)
+    parsed = tomllib.loads(result)
+    for opt_o, opt_p in zip(orig.get("options", []), parsed.get("options", [])):
+        key = f"option.{opt_o['id']}"
+        expected = lang_map.get(key, opt_o["name"])
+        if opt_p["name"] != expected:
+            raise ValueError(f"Failed to localize {key}: got {opt_p['name']!r}, expected {expected!r}")
+        if opt_p.get("values") != opt_o.get("values") or opt_p.get("default") != opt_o.get("default"):
+            raise ValueError(f"Localization unexpectedly altered option contract for {opt_o['id']}")
+    for pg_o, pg_p in zip(orig.get("pages", []), parsed.get("pages", [])):
+        key = f"page.{pg_o['id']}"
+        expected = lang_map.get(key, pg_o["name"])
+        if pg_p["name"] != expected:
+            raise ValueError(f"Failed to localize {key}: got {pg_p['name']!r}, expected {expected!r}")
+    return result
+
+
+def build_hshader(
+    pack_dir: Path = PACK_DIR,
+    out_dir: Path = DIST_DIR,
+    *,
+    lang: str = "en",
+) -> tuple[Path, dict]:
+    """Check and build `rphoton-<version>-<lang>.hshader` into `out_dir`."""
+    if lang not in LANG_FILES:
+        raise ValueError(f"Unsupported lang {lang!r}; expected one of {sorted(LANG_FILES)}")
     manifest = read_manifest(pack_dir)
     pack_id = str(manifest["id"])
     version = str(manifest["version"])
-    report = check_pack(pack_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{pack_id}-{version}.hshader"
-    proc = subprocess.run(
-        [SHADER_BIN, "pack", str(pack_dir), "--out", str(out_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"horizon-shader pack failed: {proc.stdout}\n{proc.stderr}")
-    stats = verify_hshader_archive(out_path)
-    sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
-    return out_path, {"report": report, "stats": stats, "sha256": sha, "id": pack_id, "version": version}
+    out_path = out_dir / f"{pack_id}-{version}-{lang}.hshader"
+
+    def _pack_from(src_dir: Path) -> dict:
+        report = check_pack(src_dir)
+        proc = subprocess.run(
+            [SHADER_BIN, "pack", str(src_dir), "--out", str(out_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"horizon-shader pack failed: {proc.stdout}\n{proc.stderr}")
+        stats = verify_hshader_archive(out_path)
+        sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
+        return {"report": report, "stats": stats, "sha256": sha, "id": pack_id, "version": version, "lang": lang}
+
+    if lang == "en":
+        return out_path, _pack_from(pack_dir)
+
+    lang_map = load_lang_map(lang)
+    with tempfile.TemporaryDirectory(prefix=f"rphoton_{lang}_") as tmp:
+        staged = Path(tmp) / "pack"
+        shutil.copytree(pack_dir, staged)
+        manifest_path = staged / "horizon-shaders.toml"
+        localized = localize_manifest_text(
+            manifest_path.read_text(encoding="utf-8"),
+            lang_map,
+            pack_name_suffix=lang.upper(),
+        )
+        manifest_path.write_text(localized, encoding="utf-8")
+        return out_path, _pack_from(staged)
 
 
 def deploy_to_instance(
@@ -196,6 +325,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build and optionally deploy RPhoton .hshader bundle.")
     parser.add_argument("--pack-dir", default=str(PACK_DIR), help="Shader pack folder")
     parser.add_argument("--out-dir", default=str(DIST_DIR), help="Output directory for .hshader")
+    parser.add_argument(
+        "--lang",
+        choices=["en", "ru", "all"],
+        default="all",
+        help="Language variant(s) to build (default: all -> en + ru)",
+    )
+    parser.add_argument(
+        "--install-lang",
+        choices=["en", "ru"],
+        default=None,
+        help="Which built variant to install when --lang all --install is used (default: ru)",
+    )
     parser.add_argument("--install", action="store_true", help="Deploy to resolved Horizon instance shaderpacks/")
     parser.add_argument("--instance", default=None, help="Explicit Horizon instance id/name")
     parser.add_argument("--show-instance", action="store_true", help="Print resolved target instance and exit")
@@ -206,12 +347,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"instance_id": inst_id, "home": str(inst_dir)}, ensure_ascii=False))
         return 0
 
-    out_path, meta = build_hshader(Path(args.pack_dir), Path(args.out_dir))
-    print(
-        f"Built {out_path.name}: {meta['stats']['files']} files, "
-        f"{meta['stats']['compressed_bytes'] / 1024:.1f} KiB zip, sha256={meta['sha256'][:12]}..."
-    )
+    langs = ["en", "ru"] if args.lang == "all" else [args.lang]
+    built: dict[str, tuple[Path, dict]] = {}
+    for lang in langs:
+        out_path, meta = build_hshader(Path(args.pack_dir), Path(args.out_dir), lang=lang)
+        built[lang] = (out_path, meta)
+        print(
+            f"Built {out_path.name}: {meta['stats']['files']} files, "
+            f"{meta['stats']['compressed_bytes'] / 1024:.1f} KiB zip, sha256={meta['sha256'][:12]}..."
+        )
     if args.install:
+        chosen = args.install_lang or (langs[0] if len(langs) == 1 else "ru")
+        if chosen not in built:
+            raise ValueError(f"--install-lang {chosen!r} was not built (built: {sorted(built)})")
+        out_path, meta = built[chosen]
         inst_id, dst = deploy_to_instance(out_path, pack_id=meta["id"], instance=args.instance)
         print(f"Installed to instance {inst_id!r}: {dst}")
     return 0

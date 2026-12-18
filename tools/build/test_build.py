@@ -13,7 +13,7 @@ from tools.build.convert_assets import (
     encode_scattering_f16,
     pack_worley_3d,
 )
-from tools.build.package import resolve_target_instance
+from tools.build.package import PACK_DIR, load_lang_map, localize_manifest_text, resolve_target_instance
 from tools.build.pr_ready import check_line_limits, check_privacy_and_hygiene
 
 
@@ -107,6 +107,51 @@ class TestPrReadyHelpers(unittest.TestCase):
     def test_privacy_and_line_limits_clean_on_repo(self) -> None:
         self.assertEqual(check_privacy_and_hygiene([]), [])
         self.assertEqual(check_line_limits([]), [])
+
+
+class TestManifestLocalization(unittest.TestCase):
+    def test_localize_manifest_handles_name_before_id_and_preserves_values(self) -> None:
+        import tomllib
+
+        sample = (
+            'id = "rphoton"\n'
+            'name = "RPhoton"\n\n'
+            '[[options]]\n'
+            'name = "Quality"\n'
+            'id = "profile"\n'
+            'type = "enum"\n'
+            'values = ["Low", "High"]\n'
+            'default = "High"\n\n'
+            '[[pages]]\n'
+            'id = "world"\n'
+            'name = "World"\n'
+        )
+        out = localize_manifest_text(
+            sample,
+            {"option.profile": "Профиль качества", "page.world": "Мир"},
+            pack_name_suffix="RU",
+        )
+        parsed = tomllib.loads(out)
+        self.assertEqual(parsed["name"], "RPhoton (RU)")
+        self.assertEqual(parsed["options"][0]["name"], "Профиль качества")
+        self.assertEqual(parsed["options"][0]["values"], ["Low", "High"])
+        self.assertEqual(parsed["options"][0]["default"], "High")
+        self.assertEqual(parsed["pages"][0]["name"], "Мир")
+
+    def test_repo_manifest_localizes_fully_to_ru(self) -> None:
+        import tomllib
+
+        raw = (PACK_DIR / "horizon-shaders.toml").read_text(encoding="utf-8")
+        ru = load_lang_map("ru")
+        out = localize_manifest_text(raw, ru, pack_name_suffix="RU")
+        parsed = tomllib.loads(out)
+        self.assertEqual(parsed["name"], "RPhoton (RU)")
+        self.assertEqual(len(parsed["options"]), 123)
+        self.assertEqual(len(parsed["pages"]), 15)
+        for opt in parsed["options"]:
+            self.assertEqual(opt["name"], ru[f"option.{opt['id']}"])
+        for pg in parsed["pages"]:
+            self.assertEqual(pg["name"], ru[f"page.{pg['id']}"])
 
 
 if __name__ == "__main__":
