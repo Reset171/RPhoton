@@ -84,8 +84,9 @@ fn rt_eval_hit_emission(hit: RayHit, alb_working: vec3<f32>) -> vec3<f32> {
     var em_factor = 0.0;
     if (specular_mapping && block_pbr_maps()) {
         let spec_a = hit_specular_map(hit).a;
-        if (spec_a > EPS && spec_a < 0.998) {
-            em_factor = spec_a * spec_a;
+        if (spec_a > EPS && spec_a < 0.999) {
+            // Match direct surface (material_pbr.wgsl + diffuse.wgsl): albedo^2 * spec_a * 40 * emission_strength * RCP_PI
+            return alb_working * alb_working * (spec_a * 40.0 * emission_strength * RCP_PI);
         }
     }
     if (em_factor <= EPS && hardcoded_emission && hit.emission > EPS) {
@@ -178,8 +179,7 @@ fn rt_eval_hit_radiance(
     if (use_colored_lights) {
         let colored = rt_eval_hit_colored_emitters(hit.position, hit.normal, dir_lighting);
         let vanilla_contrib = exp2(-4.0 * dot(colored, LUMINANCE_REC2020));
-        let bl_lum = vec3<f32>(dot(block_l, LUMINANCE_REC2020));
-        block_l = colored + mix(bl_lum, block_l, 0.5) * block_l * 0.5 * vanilla_contrib;
+        block_l = colored + block_l * vanilla_contrib;
     }
     lighting += block_l;
 

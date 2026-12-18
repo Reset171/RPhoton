@@ -8,7 +8,7 @@ const SSS_DENSITY: f32 = 14.0;
 const NIGHT_VISION_SCALE: f32 = 1.5;
 const METAL_DIFFUSE_AMOUNT: f32 = 0.5;
 // --- Pure lighting & fog functions (directly verified in GPU parity probes) ---
-// (get_blocklight_color_base & get_blocklight_falloff live in shared/space.wgsl for rt_common parity)
+// (get_blocklight_color_base & get_blocklight_falloff live in shared/color.wgsl for rt_common parity)
 
 fn get_skylight_falloff(skylight: f32, is_overworld: bool) -> f32 {
     return select(1.0, sqr(skylight), is_overworld);
@@ -182,10 +182,10 @@ fn get_block_lighting(
         lpv_blocklight += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting);
     }
 
-    // Photon COLORED_LIGHTS_VANILLA_LIGHTMAP_CONTRIBUTION_FALLOFF_SQUARED
+    // Linear vanilla lightmap fallback (Photon COLORED_LIGHTS_VANILLA_LIGHTMAP_CONTRIBUTION_FALLOFF_LINEAR)
+    // avoids I² blowout/darkness on light blocks absent from [[lights]] (e.g. modded lamps).
     let vanilla_contrib = exp2(-4.0 * dot(lpv_blocklight, LUMINANCE_REC2020));
-    let mc_lum = vec3<f32>(dot(mc_blocklight, LUMINANCE_REC2020));
-    lpv_blocklight += mix(mc_lum, mc_blocklight, 0.5) * mc_blocklight * 0.5 * vanilla_contrib;
+    lpv_blocklight += mc_blocklight * vanilla_contrib;
 
     let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;

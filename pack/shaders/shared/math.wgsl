@@ -197,7 +197,7 @@ fn get_rotation_matrix_2d(angle: f32) -> mat2x2<f32> {
     return mat2x2<f32>(c, -s, s, c);
 }
 
-// Exact match to Photon's rotation.glsl Rodriguez matrix
+// Matches Photon's rotation.glsl Rodriguez matrix (with upstream's `- mul.y` typo fixed to `- add.y`)
 fn get_rotation_matrix_3d_cs(axis: vec3<f32>, cosine: f32, sine: f32) -> mat3x3<f32> {
     let mul = axis - axis * cosine;
     let add = axis * sine;
@@ -210,7 +210,7 @@ fn get_rotation_matrix_3d_cs(axis: vec3<f32>, cosine: f32, sine: f32) -> mat3x3<
         axis.x * mul.y + add.z,
         diag.y,
         axis.y * mul.z - add.x,
-        axis.x * mul.z - mul.y,
+        axis.x * mul.z - add.y,
         axis.y * mul.z + add.x,
         diag.z
     );
