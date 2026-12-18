@@ -377,6 +377,25 @@ reads = ["frame_state_buf", "sky_map", "sky_sh_buf"]
 writes = ["vl_scat", "vl_trans"]
 
 [[post]]
+name = "Specular prefilter mip2 downsample"
+file = "shaders/post/p4b_refl_m2.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "refl_m2"
+scale = 0.25
+
+[[post]]
+name = "Specular prefilter horizontal blur"
+file = "shaders/post/p4c_refl_blur_h.wgsl"
+output = "refl_tmp"
+scale = 0.25
+
+[[post]]
+name = "Specular prefilter vertical blur"
+file = "shaders/post/p4d_refl_blur_v.wgsl"
+output = "refl_m4"
+scale = 0.25
+
+[[post]]
 name = "HDR scene composite & debug views"
 file = "shaders/post/p5_composite.wgsl"
 files = [

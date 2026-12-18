@@ -94,6 +94,19 @@ fn get_sky_reflection(ray_dir: vec3<f32>, skylight: f32) -> vec3<f32> {
     return max0_3(textureSampleLevel(sky_map, linear_sampler, uv, 0.0).rgb);
 }
 
+fn sample_prefiltered_reflection(hit_uv: vec2<f32>, mip_level: f32) -> vec3<f32> {
+    if (mip_level <= 0.01) {
+        return max0_3(textureSampleLevel(scene_color, linear_sampler, hit_uv, 0.0).rgb);
+    }
+    let m2 = max0_3(textureSampleLevel(refl_m2, linear_sampler, hit_uv, 0.0).rgb);
+    if (mip_level < 2.0) {
+        let m0 = max0_3(textureSampleLevel(scene_color, linear_sampler, hit_uv, 0.0).rgb);
+        return mix(m0, m2, mip_level * 0.5);
+    }
+    let m4 = max0_3(textureSampleLevel(refl_m4, linear_sampler, hit_uv, 0.0).rgb);
+    return mix(m2, m4, clamp01((mip_level - 2.0) * (1.0 / 3.0)));
+}
+
 fn trace_specular_ray(
     screen_pos: vec3<f32>,
     view_pos: vec3<f32>,
@@ -101,7 +114,8 @@ fn trace_specular_ray(
     dither: f32,
     skylight: f32,
     intersection_steps: i32,
-    refinement_steps: i32
+    refinement_steps: i32,
+    mip_level: f32
 ) -> vec3<f32> {
     let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
 
@@ -131,7 +145,7 @@ fn trace_specular_ray(
         let border_att = dampen(linear_step(0.0, border_fac, border_raw));
 
         let hit_uv = clamp01_2(hit_pos.xy);
-        let refl_lin709 = max0_3(textureSampleLevel(scene_color, linear_sampler, hit_uv, 0.0).rgb);
+        let refl_lin709 = sample_prefiltered_reflection(hit_uv, mip_level);
         var refl_working = rec709_to_working(refl_lin709);
 
         if (frame.dimension == 0) {
@@ -206,46 +220,65 @@ fn get_specular_reflections_post(
     var ssr_mult = ssr_mult_in;
     let alpha_sq = roughness * roughness;
 
-    let blue_n = textureLoad(noise, vec2<i32>(pixel_xy) & vec2<i32>(511), 0).b;
+    let px_i = vec2<i32>(pixel_xy);
+    let blue_n = textureLoad(noise, px_i & vec2<i32>(511), 0).b;
+    let blue_n2 = textureLoad(noise, (px_i + vec2<i32>(249)) & vec2<i32>(511), 0).b;
     let dither = r1_seed(i32(frame.frame_index), blue_n);
     let tbn = get_tbn_matrix(normal);
     let tangent_dir = world_dir * tbn;
 
     if (ssr_roughness_support && specular_mapping && !is_water && roughness > 0.05) {
+        let raw_nv = dot(normal, -world_dir);
+        if (raw_nv <= 1e-3) {
+            return vec3<f32>(0.0);
+        }
+        // Match Photon's colortex5 mipmap filtering (specular_lighting.glsl:320-321)
+        let mip_level = min(8.0 * (1.0 - pow8(1.0 - roughness)), 5.0);
+        // Stabilize VNDF view direction & dielectric grazing Fresnel against steep bump-map ridges
+        let tangent_view = normalize_safe3(vec3<f32>(-tangent_dir.xy, max(-tangent_dir.z, 0.05)));
+        let NoV = max(1e-2, raw_nv);
+        let nv_fresnel = select(
+            max(NoV, mix(0.02, 0.45, linear_step(0.05, 0.25, roughness))),
+            NoV,
+            is_metal
+        );
+        var fresnel: vec3<f32>;
+        if (is_metal) {
+            fresnel = fresnel_schlick(nv_fresnel, f0);
+        } else {
+            fresnel = fresnel_dielectric(nv_fresnel, f0.x);
+        }
+        let v1 = v1_smith_ggx(NoV, alpha_sq);
+        let bump_fade = linear_step(0.0, 0.18, raw_nv);
+
         var reflection = vec3<f32>(0.0);
+        var ray_seed = r2_seed(i32(frame.frame_index) * SSR_RAY_COUNT, vec2<f32>(blue_n, blue_n2));
+        var ray_dither = dither;
         for (var i: i32 = 0; i < SSR_RAY_COUNT; i = i + 1) {
-            let t_idx = frame.frame_index * u32(SSR_RAY_COUNT) + u32(i);
-            let h = vec2<f32>(
-                interleaved_gradient_noise_t(pixel_xy, t_idx),
-                interleaved_gradient_noise_t(pixel_xy + vec2<f32>(97.0, 23.0), t_idx)
-            );
-            let micro_n = tbn * sample_ggx_vndf(-tangent_dir, vec2<f32>(roughness), h);
+            let h = ray_seed;
+            ray_seed = r2_next(ray_seed);
+            let micro_n = tbn * sample_ggx_vndf(tangent_view, vec2<f32>(roughness), h);
             let ray_dir = reflect(world_dir, micro_n);
             let NoL = dot(normal, ray_dir);
             if (NoL < EPS) {
+                ray_dither = r1_next(ray_dither);
                 continue;
             }
             let radiance = trace_specular_ray(
                 screen_pos,
                 view_pos,
                 ray_dir,
-                dither,
+                ray_dither,
                 skylight,
                 SSR_INTERSECTION_STEPS_ROUGH,
-                SSR_REFINEMENT_STEPS
+                SSR_REFINEMENT_STEPS,
+                mip_level
             );
-            let NoV = max(1e-2, dot(normal, -world_dir));
-            var fresnel: vec3<f32>;
-            if (is_metal) {
-                fresnel = fresnel_schlick(NoV, f0);
-            } else {
-                fresnel = fresnel_dielectric(NoV, f0.x);
-            }
-            let v1 = v1_smith_ggx(NoV, alpha_sq);
+            ray_dither = r1_next(ray_dither);
             let v2 = v2_smith_ggx(NoL, NoV, alpha_sq);
             reflection += radiance * fresnel * (2.0 * NoL * v2 / max(v1, EPS));
         }
-        reflection *= rcp(f32(SSR_RAY_COUNT));
+        reflection *= rcp(f32(SSR_RAY_COUNT)) * bump_fade;
         if (!(reflection.x >= 0.0 && reflection.y >= 0.0 && reflection.z >= 0.0)) {
             return vec3<f32>(0.0);
         }
@@ -258,17 +291,23 @@ fn get_specular_reflections_post(
     // Smooth mirror-like reflection
     let ray_dir = reflect(world_dir, normal);
     let NoL = dot(normal, ray_dir);
-    let NoV = clamp01(dot(normal, -world_dir));
-    if (NoL < EPS) {
+    let raw_nv = clamp01(dot(normal, -world_dir));
+    if (NoL < EPS || raw_nv <= 1e-3) {
         return vec3<f32>(0.0);
     }
 
+    let nv_fresnel = select(
+        raw_nv,
+        max(raw_nv, mix(0.02, 0.45, linear_step(0.05, 0.25, roughness))),
+        !is_metal && roughness > 0.05
+    );
     var fresnel: vec3<f32>;
     if (is_metal) {
-        fresnel = fresnel_schlick(NoV, f0);
+        fresnel = fresnel_schlick(nv_fresnel, f0);
     } else {
-        fresnel = fresnel_dielectric(NoV, f0.x);
+        fresnel = fresnel_dielectric(nv_fresnel, f0.x);
     }
+    let bump_fade = select(1.0, linear_step(0.0, 0.18, raw_nv), roughness > 0.05);
 
     var refl = trace_specular_ray(
         screen_pos,
@@ -277,9 +316,10 @@ fn get_specular_reflections_post(
         dither,
         skylight,
         SSR_INTERSECTION_STEPS_SMOOTH,
-        SSR_REFINEMENT_STEPS
+        SSR_REFINEMENT_STEPS,
+        0.0
     );
-    refl *= fresnel;
+    refl *= fresnel * bump_fade;
     if (!(refl.x >= 0.0 && refl.y >= 0.0 && refl.z >= 0.0)) {
         return vec3<f32>(0.0);
     }
