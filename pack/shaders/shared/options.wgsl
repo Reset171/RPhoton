@@ -103,7 +103,7 @@ override air_fog_cloudy_noise: bool = true;
 override air_fog_colored_shafts_opt: u32 = 0u; // 0=Profile, 1=Off, 2=On
 override border_fog: bool = true;
 override cave_fog: bool = true;
-override bloomy_fog: bool = true;
+override bloomy_fog: bool = false;
 const BLOOMY_FOG_INTENSITY: f32 = 1.0;
 
 // Materials & Reflections

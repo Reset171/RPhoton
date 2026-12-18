@@ -118,7 +118,7 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
             input.screen,
             back_depth,
             frame.jitter,
-            false
+            true
         );
         let back_scene = (frame.view_inverse * vec4<f32>(back_view, 1.0)).xyz;
         back_world_pos = back_scene + frame.camera_position;

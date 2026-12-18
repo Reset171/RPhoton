@@ -1,36 +1,16 @@
-// RPhoton [[post]] composite pass (Step 6):
-// - Debug inspectors (Scattering LUT, Sky Map, AO, Surface Normal, Weather, Clouds, Cloud Shadows)
-// - Sky pixels: Overworld current-frame clouds + common fog + Purkinje shift; Nether/End sky
+// RPhoton [[post]] pass 5: HDR scene composite & diagnostic debug views.
+// - Sky pixels: full-res Overworld sky + temporally upscaled volumetric/planar clouds,
+//   aurora, crepuscular rays, rainbows, common fog, Purkinje shift; Nether & End skies
 // - Terrain & entity pixels: SSR & sky_map reflections (scaled by border & common fog),
 //   Overworld clouds & rainbows in front of terrain, Purkinje shift
-// - Exposure & vignette
+// - Volumetric fog composite (from p4_vl) or analytic fallback when VL is disabled
+// Outputs pure HDR linear BT.709 for DoF, TAA, auto-exposure, bloom, and color grading.
 
-// Quintic smooth bilinear upsampler (1:1 with Photon c1_blend_layers.fsh:194-205)
-fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, coord_in: vec2<f32>) -> vec4<f32> {
-    let res = vec2<f32>(textureDimensions(tex, 0));
-    let coord = coord_in * res + vec2<f32>(0.5);
-    let i = floor(coord);
-    var f = coord - i;
-    f = f * f * f * (f * (f * 6.0 - vec2<f32>(15.0)) + vec2<f32>(10.0));
-    let uv_s = (i + f - vec2<f32>(0.5)) / res;
-    return textureSampleLevel(tex, samp, uv_s, 0.0);
-}
-
-fn compute_vignette(uv: vec2<f32>, biome_cave: f32) -> f32 {
-    const VIGNETTE_SIZE: f32 = 16.0;
-    let vig_i = 0.08 * vignette_intensity;
-    let darkness_pulse = 1.0 - dampen(abs(cos(2.0 * frame.time)));
-    let v = max0(VIGNETTE_SIZE * (uv.x * uv.y - uv.x) * (uv.x * uv.y - uv.y));
-    let exponent = vig_i + 0.1 * biome_cave + 0.3 * frame.blindness
-                 + 0.2 * darkness_pulse * frame.darkness;
-    return pow(v, exponent);
-}
-
-fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_dist: ptr<function, f32>) -> vec4<f32> {
+fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_distance_out: ptr<function, f32>) -> vec4<f32> {
     let cdata = textureSampleLevel(clouds_data, linear_sampler, uv, 0.0);
     let pixel_age = cdata.y;
     let gathered_d = textureGather(0, clouds_data, nearest_sampler, uv);
-    *apparent_dist = min(min(gathered_d.x, gathered_d.y), min(gathered_d.z, gathered_d.w));
+    *apparent_distance_out = min(min(gathered_d.x, gathered_d.y), min(gathered_d.z, gathered_d.w));
 
     var res = textureSampleLevel(clouds_history, linear_sampler, uv, 0.0);
     if (pixel_age < 6.0) {
@@ -43,35 +23,46 @@ fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_dist: ptr<function, f32>)
         res = (s0 + s1 + s2 + s3) * 0.25;
     }
 
-    let blind_fade = clamp01(1.0 - frame.blindness - frame.darkness);
+    let blind_fade = clamp01(1.0 - frame.blindness - frame.darkness_factor);
     return vec4<f32>(max0_3(res.rgb) * blind_fade, clamp01(res.a));
 }
 
+// Inigo Quilez quintic smooth filter (1:1 with Photon c1_blend_layers.fsh:194-205)
+fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, uv_in: vec2<f32>) -> vec4<f32> {
+    let res = vec2<f32>(textureDimensions(tex, 0));
+    var coord = uv_in * res + vec2<f32>(0.5);
+    let m = modf(coord);
+    let f = m.fract;
+    let sf = f * f * f * (f * (f * vec2<f32>(6.0) - vec2<f32>(15.0)) + vec2<f32>(10.0));
+    coord = (m.whole + sf - vec2<f32>(0.5)) / res;
+    return textureSampleLevel(tex, samp, clamp01_2(coord), 0.0);
+}
+
 fn post(input: PostInput) -> vec4<f32> {
+    if (debug_view == DEBUG_SKY_MAP) {
+        let sm_uv = vec2<f32>(input.uv.x * (191.0 / 192.0), input.uv.y);
+        let sm = textureSampleLevel(sky_map, linear_sampler, sm_uv, 0.0).rgb;
+        return vec4<f32>(max0_3(working_to_rec709(sm)), 1.0);
+    }
     if (debug_view == DEBUG_SCATTERING_LUT) {
         let sx = clamp(u32(input.uv.x * 32.0), 0u, 31u);
         let sy = clamp(u32(input.uv.y * 64.0), 0u, 63u);
-        let val = scattering_buf[scattering_lut_index(sx, sy, 16u)].rgb;
-        return vec4<f32>(max0_3(working_to_rec709(val)), 1.0);
-    }
-    if (debug_view == DEBUG_SKY_MAP) {
-        let val = textureSampleLevel(sky_map, linear_sampler, input.uv, 0.0).rgb;
-        return vec4<f32>(max0_3(working_to_rec709(val)), 1.0);
-    }
-    if (debug_view == DEBUG_AO) {
-        let ao_val = textureSampleLevel(ao_history, linear_sampler, input.uv, 0.0).x;
-        return vec4<f32>(vec3<f32>(clamp01(ao_val)), 1.0);
-    }
-    if (debug_view == DEBUG_SURFACE_NORMAL) {
-        let surf = surface_at(vec2<i32>(input.pixel));
-        if (surf.present) {
-            return vec4<f32>(surf.normal * 0.5 + vec3<f32>(0.5), 1.0);
-        }
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        let sz = clamp(u32((frame.sun_direction.y * 0.5 + 0.5) * 31.0), 0u, 31u);
+        let lut_c = scattering_buf[scattering_lut_index(sx, sy, sz)].rgb;
+        return vec4<f32>(max0_3(working_to_rec709(lut_c * 4.0)), 1.0);
     }
     if (debug_view == DEBUG_WEATHER) {
         let w = frame_state_buf[FS_WEATHER_STATE];
         return vec4<f32>(clamp01_3(w.xyz), 1.0);
+    }
+    if (debug_view == DEBUG_SURFACE_NORMAL) {
+        let surf = surface_at(vec2<i32>(input.pixel));
+        let n_vis = select(vec3<f32>(0.0), surf.normal * 0.5 + vec3<f32>(0.5), surf.present);
+        return vec4<f32>(clamp01_3(n_vis), 1.0);
+    }
+    if (debug_view == DEBUG_AO) {
+        let ao_s = textureSampleLevel(ao_history, linear_sampler, input.uv, 0.0);
+        return vec4<f32>(vec3<f32>(clamp01(ao_s.x)), 1.0);
     }
     if (debug_view == DEBUG_CLOUDS) {
         let ch = textureSampleLevel(clouds_history, linear_sampler, input.uv, 0.0);
@@ -107,7 +98,6 @@ fn post(input: PostInput) -> vec4<f32> {
     let is_sky_pixel = input.depth <= 0.0;
 
     if (is_sky_pixel) {
-        // Sky pixels
         if (frame.dimension == -1) {
             color_working = render_nether_sky();
         } else if (frame.dimension == 1) {
@@ -159,13 +149,12 @@ fn post(input: PostInput) -> vec4<f32> {
             frame.dimension == 0
         );
     } else {
-        // Terrain & entity pixels
         let view_pos = screen_to_view_pos_mat(
             frame.projection_inverse,
             input.uv,
             input.depth,
             frame.jitter,
-            false
+            true
         );
         let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
         let world_dir = normalize_safe3(scene_pos);
@@ -202,7 +191,6 @@ fn post(input: PostInput) -> vec4<f32> {
                     surf_meta.light_levels.y,
                     false
                 );
-                // Scale added SSR by border_fog * common_fog_alpha (exact algebraic parity with Photon d4 order)
                 let bf = select(
                     1.0,
                     border_fog_factor(scene_pos, world_dir, frame.render_distance, frame.dimension == -1),
@@ -221,7 +209,6 @@ fn post(input: PostInput) -> vec4<f32> {
             }
         }
 
-        // Overworld clouds & rainbows in front of distant terrain
         if (frame.dimension == 0) {
             var app_dist = 1e6;
             let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist);
@@ -254,8 +241,7 @@ fn post(input: PostInput) -> vec4<f32> {
         );
     }
 
-    // Apply volumetric fog (or exact analytic fallback when VL is disabled)
-    // 1:1 with Photon program/c1_blend_layers.fsh:439-500
+    // Apply volumetric fog (or analytic fallback when VL is disabled)
     if (opt_vl_fog()) {
         let fog_trans = clamp01_3(smooth_filter_tex(vl_trans, linear_sampler, input.uv).rgb);
         let fog_scat = max0_3(smooth_filter_tex(vl_scat, linear_sampler, input.uv).rgb);
@@ -301,14 +287,8 @@ fn post(input: PostInput) -> vec4<f32> {
         color_working = color_working * af.transmittance + af.scattering;
     }
 
-    var scene_lin709 = max0_3(working_to_rec709(color_working));
-
-    let exposure = exp2(-manual_exposure_value);
-    scene_lin709 *= exposure;
-
-    if (vignette_on) {
-        scene_lin709 *= compute_vignette(input.uv, biome_cave);
-    }
-
-    return vec4<f32>(max0_3(scene_lin709), 1.0);
+    // Sanitize NaN/Inf before temporal accumulation
+    let out_lin709 = max0_3(working_to_rec709(color_working));
+    let safe_rgb = select(vec3<f32>(0.0), out_lin709, (out_lin709 >= vec3<f32>(0.0)) & (out_lin709 < vec3<f32>(65000.0)));
+    return vec4<f32>(safe_rgb, 1.0);
 }

@@ -21,7 +21,7 @@ shared = [
 [frame]
 blend = "linear"
 fog = "pack"
-jitter = false
+jitter = "taa"
 
 [kept]
 reach = 256
@@ -242,6 +242,24 @@ format = "rgba16float"
 size = [960, 540]
 keep = "view"
 
+[[resource]]
+name = "taa_history"
+format = "rgba16float"
+scale = 1.0
+keep = "view"
+
+[[resource]]
+name = "bloom_a"
+format = "rgba16float"
+size = [960, 288]
+keep = "view"
+
+[[resource]]
+name = "bloom_b"
+format = "rgba16float"
+size = [960, 288]
+keep = "view"
+
 # ---------------------
 #   Before-World Passes
 # ---------------------
@@ -359,8 +377,8 @@ reads = ["frame_state_buf", "sky_map", "sky_sh_buf"]
 writes = ["vl_scat", "vl_trans"]
 
 [[post]]
-name = "Debug & composite"
-file = "shaders/post/post_stub.wgsl"
+name = "HDR scene composite & debug views"
+file = "shaders/post/p5_composite.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
   "shaders/sky/projection.wgsl",
@@ -371,6 +389,135 @@ files = [
   "shaders/lighting/reflections.wgsl",
 ]
 reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data", "ao_history", "vl_scat", "vl_trans"]
+
+[[post]]
+name = "Depth of field"
+file = "shaders/post/p5b_dof.wgsl"
+reads = ["frame_state_buf"]
+
+[[post]]
+name = "Temporal anti-aliasing (TAA)"
+compute = true
+file = "shaders/post/p6_taa.wgsl"
+dispatch = "pixels"
+workgroup = [8, 8, 1]
+reads = ["taa_history_previous"]
+writes = ["taa_history"]
+
+[[post]]
+name = "Auto-exposure & focus tracking"
+compute = true
+file = "shaders/post/p7_exposure.wgsl"
+dispatch = [1, 1, 1]
+workgroup = [1, 1, 1]
+reads = ["taa_history"]
+writes = ["frame_state_buf"]
+
+[[post]]
+name = "Bloom tile 0 downsample"
+file = "shaders/post/p8_bloom_t0.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_0"
+scale = 0.5
+reads = ["taa_history"]
+
+[[post]]
+name = "Bloom tile 1 downsample"
+file = "shaders/post/p9_bloom_d1.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+
+[[post]]
+name = "Bloom tile 2 downsample & T1 H-blur"
+file = "shaders/post/p10_bloom_d2_h1.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_b"
+reads = ["bloom_a"]
+
+[[post]]
+name = "Bloom tile 3 downsample, T1 V-blur & T2 H-blur"
+file = "shaders/post/p11_bloom_d3_v1_h2.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+reads = ["bloom_b"]
+
+[[post]]
+name = "Bloom tile 4 downsample, T2 V-blur & T3 H-blur"
+file = "shaders/post/p12_bloom_d4_v2_h3.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_b"
+reads = ["bloom_a"]
+
+[[post]]
+name = "Bloom tile 5 downsample, T3 V-blur & T4 H-blur"
+file = "shaders/post/p13_bloom_d5_v3_h4.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+reads = ["bloom_b"]
+
+[[post]]
+name = "Bloom T4 V-blur & T5 H-blur"
+file = "shaders/post/p14_bloom_v4_h5.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_b"
+reads = ["bloom_a"]
+
+[[post]]
+name = "Bloom T5 V-blur"
+file = "shaders/post/p14b_bloom_v5.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+reads = ["bloom_b"]
+
+[[post]]
+name = "Bloom upsample T5 -> T4"
+file = "shaders/post/p15_bloom_u4.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_b"
+reads = ["bloom_a"]
+
+[[post]]
+name = "Bloom upsample T4 -> T3"
+file = "shaders/post/p16_bloom_u3.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+reads = ["bloom_b"]
+
+[[post]]
+name = "Bloom upsample T3 -> T2"
+file = "shaders/post/p17_bloom_u2.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_b"
+reads = ["bloom_a"]
+
+[[post]]
+name = "Bloom upsample T2 -> T1"
+file = "shaders/post/p18_bloom_u1.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+output = "bloom_a"
+reads = ["bloom_b"]
+
+[[post]]
+name = "Bloom blend, exposure, color grading & tonemapping"
+file = "shaders/post/p19_grade_tonemap.wgsl"
+files = [
+  "shaders/post/bloom_common.wgsl",
+  "shaders/tonemap/aces.wgsl",
+  "shaders/tonemap/tonemapping.wgsl",
+]
+reads = ["frame_state_buf", "taa_history", "vl_trans", "bloom_a"]
+
+[[post]]
+name = "Motion blur"
+file = "shaders/post/p20_motion_blur.wgsl"
+
+[[post]]
+name = "FXAA v3.11"
+file = "shaders/post/p21_fxaa.wgsl"
+
+[[post]]
+name = "FidelityFX CAS & 8-bit dithering"
+file = "shaders/post/p22_cas.wgsl"
 
 # ---------------
 #   Sprite Tags
@@ -1417,7 +1564,7 @@ default = true
 id = "bloomy_fog"
 name = "Bloomy Fog"
 type = "bool"
-default = true
+default = false
 
 # Materials & Reflections
 [[options]]

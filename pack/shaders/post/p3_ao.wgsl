@@ -55,7 +55,7 @@ fn compute_max_horizon_angle(
         frame.projection,
         view_pos + view_slice_dir * step_size,
         frame.jitter,
-        false
+        true
     ).xy;
     let ray_step = end_uv - screen_pos.xy;
     let ray_step_len = length(ray_step);
@@ -77,7 +77,7 @@ fn compute_max_horizon_angle(
                 sample_uv,
                 depth,
                 frame.jitter,
-                false
+                true
             );
             let offset = sample_view - view_pos;
             let len_sq = length_squared3(offset);
@@ -175,12 +175,12 @@ fn compute_ssao(
 ) -> f32 {
     let tbn = get_tbn_matrix(view_normal);
     let col0 = SSAO_RADIUS * clamp_length2(
-        view_to_screen_pos_mat(frame.projection, view_pos + tbn[0], frame.jitter, false).xy - screen_pos.xy,
+        view_to_screen_pos_mat(frame.projection, view_pos + tbn[0], frame.jitter, true).xy - screen_pos.xy,
         0.0,
         SSAO_MAX_RADIUS_SCREEN
     );
     let col1 = SSAO_RADIUS * clamp_length2(
-        view_to_screen_pos_mat(frame.projection, view_pos + tbn[1], frame.jitter, false).xy - screen_pos.xy,
+        view_to_screen_pos_mat(frame.projection, view_pos + tbn[1], frame.jitter, true).xy - screen_pos.xy,
         0.0,
         SSAO_MAX_RADIUS_SCREEN
     );
@@ -206,7 +206,7 @@ fn compute_ssao(
             sample_uv,
             depth,
             frame.jitter,
-            false
+            true
         ) - view_pos;
         let len_sq = length_squared3(offset_view);
         if (len_sq <= 1e-8) {
@@ -248,7 +248,7 @@ fn compute(input: ComputeInput) {
     }
 
     let screen_pos = vec3<f32>(uv, depth);
-    let view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth, frame.jitter, false);
+    let view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth, frame.jitter, true);
     let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
     let lin_z = max0(-view_pos.z);
 

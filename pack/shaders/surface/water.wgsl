@@ -273,7 +273,7 @@ fn raymarch_opaque_depth_revz(
         return false;
     }
 
-    let end_screen = view_to_screen_pos_mat(frame.projection, view_pos + view_dir, frame.jitter, false);
+    let end_screen = view_to_screen_pos_mat(frame.projection, view_pos + view_dir, frame.jitter, true);
     let screen_dir = normalize_safe3(end_screen - screen_pos);
     if (dot(screen_dir, screen_dir) < EPS) {
         return false;
@@ -429,7 +429,7 @@ fn get_translucent_reflections(
                 hit_pos.xy,
                 hit_pos.z,
                 frame.jitter,
-                false
+                true
             );
             let hit_world = (frame.view_inverse * vec4<f32>(hit_view, 1.0)).xyz + frame.camera_position;
             let fog_sh = select(1.0, 1.0 - sqr(max0(dot(frame.light_direction, ray_dir))), opt_vl_fog());

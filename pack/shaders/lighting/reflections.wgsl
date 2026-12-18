@@ -20,7 +20,7 @@ fn raymarch_depth_buffer_revz(
         return false;
     }
 
-    let end_screen = view_to_screen_pos_mat(frame.projection, view_pos + view_dir, frame.jitter, false);
+    let end_screen = view_to_screen_pos_mat(frame.projection, view_pos + view_dir, frame.jitter, true);
     let screen_dir = normalize_safe3(end_screen - screen_pos);
     if (dot(screen_dir, screen_dir) < EPS) {
         return false;
@@ -140,7 +140,7 @@ fn trace_specular_ray(
                 hit_pos.xy,
                 hit_pos.z,
                 frame.jitter,
-                false
+                true
             );
             let hit_world = (frame.view_inverse * vec4<f32>(hit_view, 1.0)).xyz + frame.camera_position;
             let origin_world = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz + frame.camera_position;

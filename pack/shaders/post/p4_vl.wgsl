@@ -436,7 +436,7 @@ fn compute(input: ComputeInput) {
         world_end = world_start + ray_dir * frame.render_distance;
         view_dist = frame.render_distance;
     } else {
-        let view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth0, frame.jitter, false);
+        let view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth0, frame.jitter, true);
         let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
         world_end = scene_pos + frame.camera_position;
         view_dist = length(view_pos);

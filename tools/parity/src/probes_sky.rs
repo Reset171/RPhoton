@@ -433,13 +433,10 @@ void main() {{
         "shared/options.wgsl",
         "shared/math.wgsl",
         "shared/color.wgsl",
-        "tonemap/tonemap_stage.wgsl",
+        "tonemap/aces.wgsl",
+        "tonemap/tonemapping.wgsl",
     ]);
-    // Strip the TonemapInput stage entry so we call the exact helper functions directly
-    let wgsl_body = wgsl_lib
-        .split("fn tonemap(input: TonemapInput)")
-        .next()
-        .expect("tonemap entry present");
+    let wgsl_body = wgsl_lib.as_str();
     let wgsl = format!(
         r#"{wgsl_body}
 @group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
