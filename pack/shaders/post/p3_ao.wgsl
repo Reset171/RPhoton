@@ -242,7 +242,9 @@ fn compute(input: ComputeInput) {
     let depth = textureLoad(opaque_depth, view_texel, 0);
 
     if (depth <= 0.0) {
-        textureStore(ao_history, half_texel, vec4<f32>(1.0, 0.0, 0.5, 0.5));
+        let is_rt_gi_full = rt_is_active() && opt_rt_gi_mode() == RT_GI_FULL;
+        let sky_clear = select(vec4<f32>(1.0, 0.0, 0.5, 0.5), vec4<f32>(0.0, 0.0, 0.0, 1.0), is_rt_gi_full);
+        textureStore(ao_history, half_texel, sky_clear);
         textureStore(ao_meta, half_texel, vec4<u32>(pack_ao_meta(0.0, 0.0), 0u, 0u, 0u));
         return;
     }
@@ -261,9 +263,58 @@ fn compute(input: ComputeInput) {
 
     var ao_val = vec2<f32>(1.0, 0.0);
     var bent_view = view_normal;
+    var gi_rgb = vec3<f32>(0.0);
     let ao_mode = opt_shader_ao();
+    let rt_gi = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
+    let is_rt_gi_full = rt_gi == RT_GI_FULL;
 
-    if (ao_mode == AO_MODE_SSAO) {
+    if (rt_gi != RT_GI_OFF) {
+        const RT_AO_RADIUS: f32 = 3.5;
+        let samples = clamp(rt_gi_samples, 1, 8);
+        let reach = select(RT_AO_RADIUS, min(max(frame.ray_distance * 0.45, 24.0), 48.0), is_rt_gi_full);
+        let layers = rt_layer_mask(true, false);
+        let origin = rt_ray_origin(scene_pos, world_normal);
+        var ray_u = r2_seed(i32(frame.frame_index) * samples, vec2<f32>(n0, n1));
+        var ao_acc = 0.0;
+        var bent_world = vec3<f32>(0.0);
+        let use_col_lights = opt_rt_block_lights();
+
+        for (var i: i32 = 0; i < samples; i = i + 1) {
+            let ray_dir = rt_sample_cosine_hemisphere(world_normal, ray_u);
+            ray_u = r2_next(ray_u);
+            let hit = trace_layers(origin, ray_dir, reach, layers);
+            if (hit.distance < 0.0) {
+                ao_acc += 1.0;
+                bent_world += ray_dir;
+            } else {
+                let occ = smoothstep(0.0, RT_AO_RADIUS, hit.distance);
+                ao_acc += occ;
+                bent_world += ray_dir * occ;
+                if (is_rt_gi_full) {
+                    var direct_vis = 0.0;
+                    if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
+                        direct_vis = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
+                    }
+                    var bounce = rt_eval_hit_radiance(hit, direct_vis, use_col_lights);
+                    let lum = dot(bounce, LUMINANCE_REC2020);
+                    if (lum > 4.0) {
+                        bounce *= (4.0 + log2(1.0 + lum - 4.0)) / lum;
+                    }
+                    gi_rgb += bounce;
+                }
+            }
+        }
+        let inv_samples = rcp(f32(samples));
+        ao_val = vec2<f32>(clamp01(ao_acc * inv_samples), 0.0);
+        gi_rgb = max0_3(gi_rgb * inv_samples);
+        if (!is_rt_gi_full) {
+            let bent_norm = normalize_safe3(bent_world);
+            if (dot(bent_norm, world_normal) > EPS) {
+                let cur_view_mat = mat3x3<f32>(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
+                bent_view = normalize_safe3(cur_view_mat * bent_norm);
+            }
+        }
+    } else if (ao_mode == AO_MODE_SSAO) {
         ao_val = vec2<f32>(compute_ssao(screen_pos, view_pos, view_normal, dither, full_dims, full_dims_f), 0.0);
     } else if (ao_mode == AO_MODE_GTAO) {
         ao_val = compute_gtao(
@@ -276,8 +327,8 @@ fn compute(input: ComputeInput) {
         bent_view = view_normal;
     }
 
-    // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245, seam-free view-space bent normal)
-    const MAX_ACCUM_FRAMES: f32 = 10.0;
+    // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245 + RT GI history mode)
+    let max_accum = select(10.0, 14.0, is_rt_gi_full);
     const DEPTH_REJ_STRENGTH: f32 = 16.0;
     const OFFCENTER_REJ_STRENGTH: f32 = 0.25;
 
@@ -300,25 +351,9 @@ fn compute(input: ComputeInput) {
         let prev_t = clamp(vec2<i32>(prev_screen.xy * half_dims_f), vec2<i32>(0), half_dims - vec2<i32>(1));
         let ao_m = unpack_ao_meta(textureLoad(ao_meta_previous, prev_t, 0).x);
         let hist_lin_z = ao_m.x;
-        var pixel_age = min(ao_m.y, MAX_ACCUM_FRAMES);
+        var pixel_age = min(ao_m.y, max_accum);
 
         if (hist_lin_z > 0.0 && pixel_age > 0.0) {
-            let hb_xy = clamp01_2(history.zw) * 2.0 - vec2<f32>(1.0);
-            let hb_z = sqrt(clamp01(1.0 - dot(hb_xy, hb_xy)));
-            let prev_view_mat = mat3x3<f32>(
-                frame_state_buf[FS_PREV_VIEW_0].xyz,
-                frame_state_buf[FS_PREV_VIEW_1].xyz,
-                frame_state_buf[FS_PREV_VIEW_2].xyz
-            );
-            let cur_view_mat = mat3x3<f32>(
-                frame.view[0].xyz,
-                frame.view[1].xyz,
-                frame.view[2].xyz
-            );
-            // prev_view is orthonormal rotation: v * M = M^T * v maps prev view -> world
-            let hist_bent_world = vec3<f32>(hb_xy, hb_z) * prev_view_mat;
-            let hist_bent_view = normalize_safe3(cur_view_mat * hist_bent_world);
-
             let view_norm = rcp_length3(view_pos);
             let NoV = abs(dot(view_normal, view_pos)) * view_norm;
             let depth_weight = exp2(-abs(lin_z - hist_lin_z) * DEPTH_REJ_STRENGTH * NoV * view_norm);
@@ -330,14 +365,39 @@ fn compute(input: ComputeInput) {
             pixel_age *= depth_weight * offcenter_rej;
             let history_weight = pixel_age / (pixel_age + 1.0);
 
-            ao_val = mix(ao_val, clamp01_2(history.xy), history_weight);
-            bent_view = normalize_safe3(slerp(bent_view, hist_bent_view, history_weight));
+            if (is_rt_gi_full) {
+                ao_val.x = mix(ao_val.x, clamp01(history.a), history_weight);
+                gi_rgb = mix(gi_rgb, max0_3(history.rgb), history_weight);
+            } else {
+                let hb_xy = clamp01_2(history.zw) * 2.0 - vec2<f32>(1.0);
+                let hb_z = sqrt(clamp01(1.0 - dot(hb_xy, hb_xy)));
+                let prev_view_mat = mat3x3<f32>(
+                    frame_state_buf[FS_PREV_VIEW_0].xyz,
+                    frame_state_buf[FS_PREV_VIEW_1].xyz,
+                    frame_state_buf[FS_PREV_VIEW_2].xyz
+                );
+                let cur_view_mat = mat3x3<f32>(
+                    frame.view[0].xyz,
+                    frame.view[1].xyz,
+                    frame.view[2].xyz
+                );
+                // prev_view is orthonormal rotation: v * M = M^T * v maps prev view -> world
+                let hist_bent_world = vec3<f32>(hb_xy, hb_z) * prev_view_mat;
+                let hist_bent_view = normalize_safe3(cur_view_mat * hist_bent_world);
+
+                ao_val = mix(ao_val, clamp01_2(history.xy), history_weight);
+                bent_view = normalize_safe3(slerp(bent_view, hist_bent_view, history_weight));
+            }
             out_age = pixel_age + 1.0;
         }
     }
 
-    let enc_bent = clamp01_2(bent_view.xy * 0.5 + vec2<f32>(0.5));
-    textureStore(ao_history, half_texel, vec4<f32>(ao_val.x, ao_val.y, enc_bent.x, enc_bent.y));
+    if (is_rt_gi_full) {
+        textureStore(ao_history, half_texel, vec4<f32>(gi_rgb, ao_val.x));
+    } else {
+        let enc_bent = clamp01_2(bent_view.xy * 0.5 + vec2<f32>(0.5));
+        textureStore(ao_history, half_texel, vec4<f32>(ao_val.x, ao_val.y, enc_bent.x, enc_bent.y));
+    }
     textureStore(
         ao_meta,
         half_texel,

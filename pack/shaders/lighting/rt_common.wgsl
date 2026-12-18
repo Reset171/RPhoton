@@ -194,3 +194,18 @@ fn rt_eval_hit_radiance(
     let emission = rt_eval_hit_emission(hit, alb_working);
     return lit + emission;
 }
+
+fn rt_eval_shadow_map_vis(scene_pos: vec3<f32>, hit_normal: vec3<f32>, skylight: f32) -> f32 {
+    if (frame.dimension == -1) {
+        return 0.0;
+    }
+    let map_fallback = smoothstep(13.5 / 15.0, 14.5 / 15.0, skylight);
+    if (!shadows || frame.has_shadow == 0u) {
+        return map_fallback;
+    }
+    let p = shadow_position(scene_pos + hit_normal * 0.08 + frame.light_direction * 0.08);
+    if (any(p.xy < vec2<f32>(0.01)) || any(p.xy > vec2<f32>(0.99))) {
+        return map_fallback;
+    }
+    return textureSampleCompareLevel(shadow_map, shadow_sampler, p.xy, clamp01(p.z));
+}

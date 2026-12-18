@@ -8,13 +8,16 @@ fn sample_entity_ao(
     normal: vec3<f32>,
     ao_out: ptr<function, f32>,
     ambient_sss_out: ptr<function, f32>,
-    bent_normal_out: ptr<function, vec3<f32>>
+    bent_normal_out: ptr<function, vec3<f32>>,
+    indirect_gi_out: ptr<function, vec3<f32>>
 ) {
     *ao_out = 1.0;
     *ambient_sss_out = 0.0;
     *bent_normal_out = normal;
+    *indirect_gi_out = vec3<f32>(0.0);
 
-    if (opt_shader_ao() == AO_MODE_NONE || frame.reset_reasons != 0u) {
+    let rt_gi_mode_eff = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
+    if ((opt_shader_ao() == AO_MODE_NONE && rt_gi_mode_eff == RT_GI_OFF) || frame.reset_reasons != 0u) {
         return;
     }
 
@@ -41,6 +44,12 @@ fn sample_entity_ao(
     }
 
     let a = textureLoad(ao_history_previous, t, 0);
+    if (rt_gi_mode_eff == RT_GI_FULL) {
+        *ao_out = clamp01(a.a);
+        *indirect_gi_out = max0_3(a.rgb) * rt_gi_intensity;
+        return;
+    }
+
     *ao_out = clamp01(a.x);
     *ambient_sss_out = clamp01(a.y);
     let bent_xy = clamp01_2(a.zw) * 2.0 - vec2<f32>(1.0);
@@ -101,8 +110,9 @@ fn entity(input: EntityInput) -> Surface {
     var ao = 1.0;
     var ambient_sss = 0.0;
     var bent_normal = normal;
+    var indirect_gi = vec3<f32>(0.0);
     if (!input.translucent) {
-        sample_entity_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal);
+        sample_entity_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal, &indirect_gi);
     }
 
     let NoL = dot(normal, frame.light_direction);
@@ -156,6 +166,7 @@ fn entity(input: EntityInput) -> Surface {
         NoL,
         LoV
     );
+    color += indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
     if (frame.dimension != -1) {
         let is_night = frame.dimension == 0 && frame.day_time >= 0.5;

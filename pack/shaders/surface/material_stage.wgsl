@@ -17,13 +17,16 @@ fn sample_surface_ao(
     normal: vec3<f32>,
     ao_out: ptr<function, f32>,
     ambient_sss_out: ptr<function, f32>,
-    bent_normal_out: ptr<function, vec3<f32>>
+    bent_normal_out: ptr<function, vec3<f32>>,
+    indirect_gi_out: ptr<function, vec3<f32>>
 ) {
     *ao_out = 1.0;
     *ambient_sss_out = 0.0;
     *bent_normal_out = normal;
+    *indirect_gi_out = vec3<f32>(0.0);
 
-    if (opt_shader_ao() == AO_MODE_NONE || frame.reset_reasons != 0u) {
+    let rt_gi_mode_eff = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
+    if ((opt_shader_ao() == AO_MODE_NONE && rt_gi_mode_eff == RT_GI_OFF) || frame.reset_reasons != 0u) {
         return;
     }
 
@@ -66,6 +69,12 @@ fn sample_surface_ao(
     }
 
     upscaled *= rcp(w_sum);
+    if (rt_gi_mode_eff == RT_GI_FULL) {
+        *ao_out = clamp01(upscaled.a);
+        *indirect_gi_out = max0_3(upscaled.rgb) * rt_gi_intensity;
+        return;
+    }
+
     *ao_out = clamp01(upscaled.x);
     *ambient_sss_out = clamp01(upscaled.y);
 
@@ -507,12 +516,13 @@ fn material(input: MaterialInput) -> Surface {
         );
     }
 
-    // Temporally accumulated GTAO / SSAO + bent normal
+    // Temporally accumulated GTAO / SSAO / RT AO + Indirect GI
     var ao = 1.0;
     var ambient_sss = 0.0;
     var bent_normal = normal;
+    var indirect_gi = vec3<f32>(0.0);
     if (!input.translucent) {
-        sample_surface_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal);
+        sample_surface_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal, &indirect_gi);
     }
 
     // Lighting dot products
@@ -569,6 +579,7 @@ fn material(input: MaterialInput) -> Surface {
         NoL,
         LoV
     );
+    color += indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
     // Specular highlight
     if (frame.dimension != -1) {

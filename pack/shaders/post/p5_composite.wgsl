@@ -62,7 +62,8 @@ fn post(input: PostInput) -> vec4<f32> {
     }
     if (debug_view == DEBUG_AO) {
         let ao_s = textureSampleLevel(ao_history, linear_sampler, input.uv, 0.0);
-        return vec4<f32>(vec3<f32>(clamp01(ao_s.x)), 1.0);
+        let ao_vis = select(ao_s.x, ao_s.a, rt_is_active() && opt_rt_gi_mode() == RT_GI_FULL);
+        return vec4<f32>(vec3<f32>(clamp01(ao_vis)), 1.0);
     }
     if (debug_view == DEBUG_CLOUDS) {
         let ch = textureSampleLevel(clouds_history, linear_sampler, input.uv, 0.0);
