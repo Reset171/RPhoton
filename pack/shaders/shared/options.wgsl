@@ -177,7 +177,7 @@ override rt_reflection_samples: i32 = 2;
 override rt_reflection_distance: i32 = 128;
 override rt_shadows_mode: u32 = 2u;     // 0=Off, 1=Contact+Colored, 2=FullSunMoon
 override rt_shadow_softness: f32 = 1.0;
-override rt_gi_mode: u32 = 2u;          // 0=Off, 1=RTAO, 2=RTAO+GI
+override rt_gi_mode: u32 = 1u;          // 0=Off, 1=RTAO, 2=RTAO+GI
 override rt_gi_samples: i32 = 2;
 override rt_gi_intensity: f32 = 1.0;
 override rt_block_lights: u32 = 2u;     // 0=Profile, 1=Off, 2=On

@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
 
             all_scenes = [DAY_SCENE, WATER_ENTITY_SCENE, UNDERWATER_SCENE, LIGHTS_SCENE]
             report["captures"]["rt_full"] = _capture_mode(
-                h, manifest_path, base_toml, {}, "rt_full", out_dir, all_scenes
+                h, manifest_path, base_toml, {"rt_gi_mode": '"RT AO + Indirect GI"'}, "rt_full", out_dir, all_scenes
             )
             report["gpu_bench"] = h.gpu_passes_bench(seconds=2.0)
 

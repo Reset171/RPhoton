@@ -1977,7 +1977,7 @@ name = "RT AO & Indirect GI"
 description = "Hardware ray-traced ambient occlusion and single-bounce colored diffuse global illumination"
 type = "choice"
 values = ["Off", "RT AO Only", "RT AO + Indirect GI"]
-default = "RT AO + Indirect GI"
+default = "RT AO Only"
 
 [[options]]
 id = "rt_gi_samples"

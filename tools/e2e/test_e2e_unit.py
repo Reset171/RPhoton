@@ -73,10 +73,11 @@ class TestCustomRtManifest(unittest.TestCase):
         ]
         options = manifest.get("options", [])
         self.assertLessEqual(len(options), 128)
-        opt_ids = {o["id"] for o in options}
+        opt_map = {o["id"]: o for o in options}
         for oid in rt_ids:
-            self.assertIn(oid, opt_ids)
+            self.assertIn(oid, opt_map)
             self.assertIn(oid, pages["custom"]["items"])
+        self.assertEqual(opt_map["rt_gi_mode"]["default"], "RT AO Only")
 
         en = json.loads((ROOT / "lang" / "en_us.json").read_text(encoding="utf-8"))
         ru = json.loads((ROOT / "lang" / "ru_ru.json").read_text(encoding="utf-8"))
