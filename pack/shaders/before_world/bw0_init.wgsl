@@ -1,8 +1,8 @@
 // RPhoton before_world pass 0:
 // 1. Unpacks scattering_f16 (64x64x32 RGBA8) into scattering_buf (32x64x32 vec4<f32>)
 //    once per world_epoch with zero race conditions and 0 ULP IEEE-754 float16 fidelity.
-// 2. Computes per-frame time, biome, weather, sun/moon/direct/ambient/aurora colors
-//    into frame_state_buf for all subsequent passes.
+// 2. Computes per-frame time, biome, weather, sun/moon/direct/ambient/aurora colors,
+//    and CloudsParameters into frame_state_buf for all subsequent passes.
 
 fn compute(input: ComputeInput) {
     if (!input.in_bounds) {
@@ -25,7 +25,14 @@ fn compute(input: ComputeInput) {
 
     // --- 2. Compute per-frame shared state on invocation (0, 0, 0) ---
     if (x == 0u && y == 0u && z == 0u) {
+        let prev_world_age = frame_state_buf[FS_TIME_MISC].x;
+        let prev_valid = frame_state_buf[FS_WEATHER_MISC2].w > 0.5;
+
         let ts = compute_time_state(frame.sun_direction, frame.day_count, frame.day_time);
+        let age_delta = abs(ts.world_age - prev_world_age);
+        let daylight_cycle_on = select(0.0, 1.0, prev_valid && ts.world_age > prev_world_age && age_delta < 1.0);
+        let world_age_jumped = select(0.0, 1.0, prev_valid && age_delta > 1.0);
+
         let bs = compute_biome_state(
             frame.temperature,
             frame.downfall,
@@ -64,15 +71,12 @@ fn compute(input: ComputeInput) {
         var aurora_amount = 0.0;
 
         if (frame.dimension == -1) {
-            // Nether
             ambient_col = get_nether_ambient_color(frame.fog_color, nether_use_biome_color, nether_i);
             direct_col = vec3<f32>(0.0);
         } else if (frame.dimension == 1) {
-            // End
             direct_col = get_end_light_color();
             ambient_col = get_end_ambient_color();
         } else {
-            // Overworld & custom skylit dimensions
             direct_col = get_overworld_light_color(
                 frame.light_direction,
                 frame.sun_direction,
@@ -90,11 +94,12 @@ fn compute(input: ComputeInput) {
             aurora_bot = get_aurora_color_bot(frame.day_count);
             aurora_top = get_aurora_color_top(frame.day_count);
             aurora_amount = get_aurora_amount(frame.sun_direction.y, frame.day_count, bs.may_snow);
-            // Overworld ambient_color is finalized in bw1_sky_map (needs unpacked scattering_buf)
+            // Overworld ambient_color is finalized in bw2_sky_map (needs unpacked scattering_buf)
             ambient_col = get_weather_color(frame.sun_direction.y, bs.may_snow, bs.desert_sandstorm);
         }
 
         let skylight_boost = get_skylight_boost(frame.sun_direction.y);
+        let cp = compute_clouds_parameters(w, frame.sun_direction.y, ts.day_factor, frame.rain, frame.day_count);
 
         frame_state_buf[FS_TIME_WEIGHTS] = vec4<f32>(ts.sunrise, ts.noon, ts.sunset, ts.midnight);
         frame_state_buf[FS_TIME_MISC] = vec4<f32>(ts.world_age, ts.day_factor, ts.blue_hour, ts.atmosphere_sat_boost_amount);
@@ -109,6 +114,13 @@ fn compute(input: ComputeInput) {
         frame_state_buf[FS_LIGHT_AMBIENT] = vec4<f32>(ambient_col, rainbow_amount);
         frame_state_buf[FS_LIGHT_AURORA] = vec4<f32>(aurora_bot, aurora_amount);
         frame_state_buf[FS_LIGHT_AURORA_TOP] = vec4<f32>(aurora_top, 0.0);
+        frame_state_buf[FS_WEATHER_CLOUDS] = vec4<f32>(cp.l0_coverage.y, cp.cumulus_congestus_blend, cp.l1_coverage.y, cp.cirrus_amount);
         frame_state_buf[FS_WEATHER_MISC2] = vec4<f32>(1.0, frame.sun_direction.y, f32(frame.day_count % 128u), 1.0);
+        frame_state_buf[FS_CLOUDS_0] = vec4<f32>(cp.l0_coverage, cp.l0_detail_weights);
+        frame_state_buf[FS_CLOUDS_1] = vec4<f32>(cp.l0_edge_sharpening, cp.l0_altitude_scale, cp.l0_cumulus_stratus_blend);
+        frame_state_buf[FS_CLOUDS_2] = vec4<f32>(cp.l0_extinction_coeff, cp.l0_scattering_coeff, cp.l0_shadow, cp.cumulus_congestus_blend);
+        frame_state_buf[FS_CLOUDS_3] = vec4<f32>(cp.l1_coverage, cp.l1_cumulus_stratus_blend, cp.crepuscular_rays_amount);
+        frame_state_buf[FS_CLOUDS_4] = vec4<f32>(cp.cirrus_amount, cp.cirrocumulus_amount, cp.noctilucent_amount, 0.0);
+        frame_state_buf[FS_TIME_FLAGS] = vec4<f32>(daylight_cycle_on, world_age_jumped, 0.0, 0.0);
     }
 }

@@ -353,31 +353,45 @@ fn draw_end_sun(ray_dir: vec3<f32>, sun_dir: vec3<f32>, time_sec: f32) -> vec3<f
 
 // --- Unified Dimension Sky Renderers (working linear Rec. 2020) ---
 
-fn render_overworld_sky(
-    ray_dir: vec3<f32>,
-    dither: f32,
-    include_celestials: bool,
-    apply_cave_and_purkinje: bool
-) -> vec3<f32> {
-    let time_misc = frame_state_buf[FS_TIME_MISC];
+fn compute_overworld_sky_color() -> vec3<f32> {
+    let sky_dir = normalize(vec3<f32>(0.0, 1.0, -0.8));
     let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
     let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
-    let direct_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
-    let rainbow_amount = frame_state_buf[FS_LIGHT_AMBIENT].w;
-    let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
-    let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
-    let biome_cave = frame_state_buf[FS_BIOME_W1].z;
+    let sat_boost = frame_state_buf[FS_TIME_MISC].w;
+    let weather_col = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
 
-    let atmosphere = atmosphere_scattering_sun_moon(
-        ray_dir,
+    var amb = atmosphere_scattering_sun_moon(
+        sky_dir,
         sun_col,
         frame.sun_direction,
         moon_col,
         frame.moon_direction,
-        time_misc.w,
+        sat_boost,
         frame.rain,
         frame.moon_phase
     );
+    amb = TAU * amb * 1.13;
+    amb = mix(amb, TAU * weather_col, frame.rain);
+
+    let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
+    let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
+    let aurora_lighting = mix(aurora_bot_amt.rgb, aurora_top, 0.25) * aurora_bot_amt.w;
+    amb += AURORA_CLOUD_LIGHTING * aurora_lighting;
+    return max0_3(amb);
+}
+
+fn render_overworld_sky_composed(
+    ray_dir: vec3<f32>,
+    atmosphere: vec3<f32>,
+    clouds_and_aurora: vec4<f32>,
+    clouds_apparent_distance: f32,
+    include_celestials: bool,
+    apply_cave_and_purkinje: bool
+) -> vec3<f32> {
+    let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
+    let direct_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+    let rainbow_amount = frame_state_buf[FS_LIGHT_AMBIENT].w;
+    let biome_cave = frame_state_buf[FS_BIOME_W1].z;
 
     let celestial_dir = get_celestial_dir(ray_dir, frame.sun_direction);
     var sky = vec3<f32>(0.0);
@@ -396,11 +410,17 @@ fn render_overworld_sky(
     sky *= atmosphere_transmittance(ray_dir.y, PLANET_RADIUS) * (1.0 - frame.rain);
     sky += atmosphere;
 
-    // Aurora (clouds & crepuscular rays added in Step 5)
-    let aurora = draw_aurora(ray_dir, dither, aurora_bot_amt.w, aurora_bot_amt.rgb, aurora_top, frame.time);
-    sky += aurora;
+    // Clouds, aurora, crepuscular rays (pre-blended transmittance + scattering)
+    sky *= clouds_and_aurora.a;
+    sky += clouds_and_aurora.rgb;
 
-    sky = draw_rainbows(sky, ray_dir, 1e6, frame.light_direction, direct_col, rainbow_amount);
+    // Rainbow (faded where clouds block rain)
+    let rb_dist = mix(
+        clouds_apparent_distance,
+        1e6,
+        linear_step(1.0, 0.95, clouds_and_aurora.a)
+    );
+    sky = draw_rainbows(sky, ray_dir, rb_dist, frame.light_direction, direct_col, rainbow_amount);
 
     if (apply_cave_and_purkinje) {
         let underground_fade = biome_cave * smoothstep(-0.1, 0.1, 0.4 - ray_dir.y);
@@ -409,6 +429,39 @@ fn render_overworld_sky(
     }
 
     return max0_3(sky);
+}
+
+fn render_overworld_sky(
+    ray_dir: vec3<f32>,
+    dither: f32,
+    include_celestials: bool,
+    apply_cave_and_purkinje: bool
+) -> vec3<f32> {
+    let time_misc = frame_state_buf[FS_TIME_MISC];
+    let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
+    let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
+    let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
+    let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
+
+    let atmosphere = atmosphere_scattering_sun_moon(
+        ray_dir,
+        sun_col,
+        frame.sun_direction,
+        moon_col,
+        frame.moon_direction,
+        time_misc.w,
+        frame.rain,
+        frame.moon_phase
+    );
+    let aurora = draw_aurora(ray_dir, dither, aurora_bot_amt.w, aurora_bot_amt.rgb, aurora_top, frame.time);
+    return render_overworld_sky_composed(
+        ray_dir,
+        atmosphere,
+        vec4<f32>(aurora, 1.0),
+        1e6,
+        include_celestials,
+        apply_cave_and_purkinje
+    );
 }
 
 fn render_end_sky(ray_dir: vec3<f32>, include_celestials: bool) -> vec3<f32> {

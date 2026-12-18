@@ -33,6 +33,7 @@ gpu_ms = 8.0
 file = "shaders/sky/sky_stage.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
   "shaders/sky/celestials.wgsl",
 ]
 clouds = false
@@ -41,7 +42,7 @@ moon = false
 stars = false
 sun_path_rotation = -35.0
 sun_path_rotation_option = "sun_path_rotation"
-reads = ["frame_state_buf", "scattering_buf"]
+reads = ["frame_state_buf", "scattering_buf", "sky_map", "clouds_history_previous", "clouds_data_previous"]
 
 [material]
 file = "shaders/surface/material_stage.wgsl"
@@ -135,6 +136,12 @@ element = "vec4<f32>"
 keep = "world"
 
 [[resource]]
+name = "cloud_shadow_map"
+format = "rgba16float"
+size = [512, 512]
+keep = "view"
+
+[[resource]]
 name = "sky_map"
 format = "rgba16float"
 size = [192, 108]
@@ -146,34 +153,79 @@ buffer = 256
 element = "vec4<f32>"
 keep = "view"
 
+[[resource]]
+name = "clouds_raw"
+format = "rgba16float"
+scale = 0.25
+keep = "view"
+
+[[resource]]
+name = "clouds_raw_data"
+format = "rgba16float"
+scale = 0.25
+keep = "view"
+
+[[resource]]
+name = "clouds_history"
+format = "rgba16float"
+scale = 1.0
+keep = "view"
+
+[[resource]]
+name = "clouds_data"
+format = "rgba16float"
+scale = 0.5
+keep = "view"
+
 # ---------------------
-#   Before-World Pass
+#   Before-World Passes
 # ---------------------
 
 [[before_world]]
 name = "Frame state & LUT init"
 file = "shaders/before_world/bw0_init.wgsl"
-files = ["shaders/sky/atmosphere.wgsl"]
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+]
 dispatch = [32, 64, 32]
 workgroup = [4, 4, 4]
 writes = ["frame_state_buf", "scattering_buf"]
 
 [[before_world]]
+name = "Cloud shadow & coverage map"
+file = "shaders/before_world/bw1_cloud_shadows.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+  "shaders/sky/clouds_volumetric.wgsl",
+  "shaders/sky/clouds_planar.wgsl",
+]
+dispatch = [512, 512, 1]
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf"]
+writes = ["cloud_shadow_map"]
+
+[[before_world]]
 name = "Omnidirectional sky map"
-file = "shaders/before_world/bw1_sky_map.wgsl"
+file = "shaders/before_world/bw2_sky_map.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
   "shaders/sky/projection.wgsl",
   "shaders/sky/celestials.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+  "shaders/sky/clouds_volumetric.wgsl",
+  "shaders/sky/clouds_planar.wgsl",
+  "shaders/sky/clouds_march.wgsl",
 ]
 dispatch = [192, 108, 1]
 workgroup = [8, 8, 1]
-reads = ["frame_state_buf", "scattering_buf"]
+reads = ["frame_state_buf", "scattering_buf", "cloud_shadow_map"]
 writes = ["sky_map"]
 
 [[before_world]]
 name = "Sky SH reduction"
-file = "shaders/before_world/bw2_sky_sh.wgsl"
+file = "shaders/before_world/bw3_sky_sh.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
   "shaders/sky/projection.wgsl",
@@ -188,13 +240,43 @@ writes = ["sky_sh_buf"]
 # ---------------
 
 [[post]]
+name = "Quarter-res volumetric clouds"
+compute = true
+file = "shaders/post/p1_clouds.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/celestials.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+  "shaders/sky/clouds_volumetric.wgsl",
+  "shaders/sky/clouds_planar.wgsl",
+  "shaders/sky/clouds_march.wgsl",
+]
+dispatch = "pixels"
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf", "scattering_buf", "cloud_shadow_map", "sky_map"]
+writes = ["clouds_raw", "clouds_raw_data"]
+
+[[post]]
+name = "Temporal cloud upscaling"
+compute = true
+file = "shaders/post/p2_clouds_upscaling.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+]
+dispatch = "pixels"
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf", "clouds_raw", "clouds_raw_data", "clouds_history_previous", "clouds_data_previous"]
+writes = ["clouds_history", "clouds_data"]
+
+[[post]]
 name = "Debug & composite"
 file = "shaders/post/post_stub.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
   "shaders/sky/celestials.wgsl",
 ]
-reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf"]
+reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data"]
 
 # ---------------
 #   Sprite Tags

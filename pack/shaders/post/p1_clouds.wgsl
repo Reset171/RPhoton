@@ -1,0 +1,130 @@
+// RPhoton [[post]] compute pass 1:
+// Quarter-resolution (scale = 0.25) 4x4 checkerboard volumetric & planar clouds,
+// crepuscular rays, and aurora raymarcher.
+// Writes `clouds_raw` (rgb = scattering, a = transmittance) and
+// `clouds_raw_data` (x = apparent_distance / clouds_scale, y = ambient_scattering).
+// Ported 1:1 from Photon Shaders program/d1_clouds.{vsh,fsh}.
+
+fn depth_min_4x4_reversed_z(texel: vec2<i32>, full_dims: vec2<f32>) -> f32 {
+    let base = vec2<f32>(texel * CLOUDS_TEMPORAL_UPSCALING) + vec2<f32>(2.0);
+    let rcp_dims = vec2<f32>(1.0) / full_dims;
+    let d0 = textureGather(opaque_depth, nearest_sampler, (base + vec2<f32>(-1.0, -1.0)) * rcp_dims);
+    let d1 = textureGather(opaque_depth, nearest_sampler, (base + vec2<f32>( 1.0, -1.0)) * rcp_dims);
+    let d2 = textureGather(opaque_depth, nearest_sampler, (base + vec2<f32>(-1.0,  1.0)) * rcp_dims);
+    let d3 = textureGather(opaque_depth, nearest_sampler, (base + vec2<f32>( 1.0,  1.0)) * rcp_dims);
+    return min(min(min_of4(d0), min_of4(d1)), min(min_of4(d2), min_of4(d3)));
+}
+
+fn compute(input: ComputeInput) {
+    let raw_dims = textureDimensions(clouds_raw);
+    if (!input.in_bounds || input.cell.x >= raw_dims.x || input.cell.y >= raw_dims.y) {
+        return;
+    }
+
+    let texel = vec2<i32>(i32(input.cell.x), i32(input.cell.y));
+
+    if (frame.dimension == -1 || frame.dimension == 1) {
+        textureStore(clouds_raw, texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(clouds_raw_data, texel, vec4<f32>(1e6, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    let full_dims_i = vec2<i32>(textureDimensions(opaque_depth, 0));
+    let full_dims_f = vec2<f32>(full_dims_i);
+
+    let cb_offset = clouds_checkerboard_offset_4x4(frame.frame_index & 15u);
+    let cb_pos = clamp(
+        texel * CLOUDS_TEMPORAL_UPSCALING + cb_offset,
+        vec2<i32>(0),
+        full_dims_i - vec2<i32>(1)
+    );
+    let new_uv = (vec2<f32>(cb_pos) + vec2<f32>(0.5)) / full_dims_f;
+
+    // Farthest depth in 4x4 block (reversed-Z: 0.0 = sky, 1.0 = near)
+    let depth_farthest = depth_min_4x4_reversed_z(texel, full_dims_f);
+    let ray_dir = horizon_view_direction(new_uv);
+
+    let distance_to_terrain = select(
+        length(view_position(new_uv, depth_farthest)) * clouds_scale,
+        -1.0,
+        depth_farthest == 0.0
+    );
+
+    let ray_origin = vec3<f32>(
+        0.0,
+        clouds_scale * (frame.camera_position.y - sea_level) + PLANET_RADIUS,
+        0.0
+    );
+
+    let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
+    let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
+    let sky_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
+    let time_misc = frame_state_buf[FS_TIME_MISC];
+    let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
+    let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
+    let params = unpack_clouds_parameters(
+        frame_state_buf[FS_CLOUDS_0],
+        frame_state_buf[FS_CLOUDS_1],
+        frame_state_buf[FS_CLOUDS_2],
+        frame_state_buf[FS_CLOUDS_3],
+        frame_state_buf[FS_CLOUDS_4]
+    );
+
+    let clear_sky = atmosphere_scattering_sun_moon(
+        ray_dir,
+        sun_col,
+        frame.sun_direction,
+        moon_col,
+        frame.moon_direction,
+        time_misc.w,
+        frame.rain,
+        frame.moon_phase
+    );
+
+    var dither = textureLoad(noise, cb_pos & vec2<i32>(511), 0).b;
+    dither = r1_seed(i32(frame.frame_index / 16u), dither);
+
+    var clouds = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    var apparent_dist = 1e6;
+    var ambient_scat = 0.0;
+
+    if (!blocky_clouds) {
+        let res = draw_clouds(
+            ray_origin,
+            ray_dir,
+            clear_sky,
+            distance_to_terrain,
+            dither,
+            false,
+            sun_col,
+            moon_col,
+            sky_col,
+            params
+        );
+        clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
+        apparent_dist = res.apparent_distance * rcp(clouds_scale);
+        ambient_scat = res.scattering.w;
+    }
+
+    // Crepuscular rays
+    let crep = draw_crepuscular_rays(
+        ray_dir,
+        distance_to_terrain > 0.0,
+        dither,
+        sun_col,
+        moon_col,
+        params
+    );
+    clouds *= crep.w;
+    clouds = vec4<f32>(clouds.rgb + crep.rgb, clouds.w);
+
+    // Aurora
+    let aurora = draw_aurora(ray_dir, dither, aurora_bot_amt.w, aurora_bot_amt.rgb, aurora_top, frame.time);
+    clouds = vec4<f32>(clouds.rgb + aurora * clouds.w, clouds.w);
+
+    // Sanitize against NaN/Inf before writing into temporal pipeline
+    let safe_rgb = clamp(clouds.rgb, vec3<f32>(0.0), vec3<f32>(65000.0));
+    let safe_a = clamp01(clouds.w);
+    textureStore(clouds_raw, texel, vec4<f32>(safe_rgb, safe_a));
+    textureStore(clouds_raw_data, texel, vec4<f32>(clamp(apparent_dist, 0.0, 65000.0), clamp(ambient_scat, 0.0, 65000.0), 0.0, 0.0));
+}

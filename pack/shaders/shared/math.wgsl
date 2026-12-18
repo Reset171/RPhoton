@@ -267,6 +267,19 @@ fn intersect_spherical_shell_ray(ray_origin: vec3<f32>, ray_dir: vec3<f32>, inne
     return vec2<f32>(d0, d1);
 }
 
+fn intersect_cylindrical_shell(
+    ray_origin: vec3<f32>,
+    ray_dir: vec3<f32>,
+    inner_r: f32,
+    outer_r: f32
+) -> vec2<f32> {
+    let len_o = length(ray_origin.xz);
+    let rlen_d = rcp_length2(ray_dir.xz);
+    let t1 = (inner_r - len_o) * rlen_d;
+    let t2 = (outer_r - len_o) * rlen_d;
+    return vec2<f32>(t1, t2);
+}
+
 // --- Phase functions ---
 
 const ISOTROPIC_PHASE: f32 = 0.07957747154594767; // 0.25 / PI

@@ -36,7 +36,7 @@ SCENES: list[SceneSpec] = [
         weather="clear",
         player_pos=(0.5, PLATFORM_Y + 2.0, -7.5),
         camera_pose=(0.5, PLATFORM_Y + 4.5, -7.5, 0.0, -4.0),
-        frames=32,
+        frames=192,
         fast=True,
     ),
     SceneSpec(
@@ -46,7 +46,7 @@ SCENES: list[SceneSpec] = [
         weather="clear",
         player_pos=(0.5, PLATFORM_Y + 2.0, -7.5),
         camera_pose=(0.5, PLATFORM_Y + 4.5, -7.5, 90.0, -8.0),
-        frames=32,
+        frames=192,
         fast=True,
     ),
     SceneSpec(
@@ -56,7 +56,7 @@ SCENES: list[SceneSpec] = [
         weather="clear",
         player_pos=(0.5, PLATFORM_Y + 2.0, -7.5),
         camera_pose=(0.5, PLATFORM_Y + 4.5, -7.5, 0.0, -18.0),
-        frames=32,
+        frames=192,
         fast=True,
     ),
     SceneSpec(
@@ -66,7 +66,7 @@ SCENES: list[SceneSpec] = [
         weather="rain",
         player_pos=(0.5, PLATFORM_Y + 2.0, -7.5),
         camera_pose=(0.5, PLATFORM_Y + 4.5, -7.5, 0.0, -4.0),
-        frames=32,
+        frames=192,
         fast=False,
     ),
     SceneSpec(
@@ -76,7 +76,7 @@ SCENES: list[SceneSpec] = [
         weather="clear",
         player_pos=(0.5, PLATFORM_Y + 2.0, 6.5),
         camera_pose=(0.5, PLATFORM_Y + 4.5, 6.5, 0.0, 22.0),
-        frames=32,
+        frames=192,
         fast=True,
     ),
     SceneSpec(

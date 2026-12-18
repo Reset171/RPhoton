@@ -33,6 +33,12 @@ const FS_LIGHT_AURORA: u32 = 11u;
 const FS_WEATHER_CLOUDS: u32 = 12u;
 const FS_WEATHER_MISC2: u32 = 13u;
 const FS_LIGHT_AURORA_TOP: u32 = 14u;
+const FS_CLOUDS_0: u32 = 15u;
+const FS_CLOUDS_1: u32 = 16u;
+const FS_CLOUDS_2: u32 = 17u;
+const FS_CLOUDS_3: u32 = 18u;
+const FS_CLOUDS_4: u32 = 19u;
+const FS_TIME_FLAGS: u32 = 20u; // (daylight_cycle_on, world_age_jumped, 0, 0)
 
 // --- Octahedral unit vector encoding (exact match to Photon encoding.glsl) ---
 
@@ -206,4 +212,126 @@ fn unpack_scattering_f16_pair(even_rgba: vec4<f32>, odd_rgba: vec4<f32>) -> vec3
 // Linear index into scattering_buf (32 x 64 x 32)
 fn scattering_lut_index(x: u32, y: u32, z: u32) -> u32 {
     return x + y * 32u + z * 2048u;
+}
+
+// --- Exact shadowModelView / shadowModelViewInverse orthonormal rotation basis ---
+// Matches Horizon pack_uniforms.rs: R = R_x(90 deg) * R_z(-angle) * R_x(sun_path_rotation)
+// where R * light_dir == (0, 0, +1). Zero branch cuts across all 24,000 ticks.
+
+fn shadow_view_rotate(v: vec3<f32>, light_dir: vec3<f32>, sun_path_rot_deg: f32) -> vec3<f32> {
+    let t = sun_path_rot_deg * DEGREE;
+    let ct = cos(t);
+    let st = sin(t);
+    let lu = vec2<f32>(light_dir.x, ct * light_dir.y - st * light_dir.z);
+    let l_norm = normalize_safe2(lu);
+    let ca = l_norm.y;
+    let sa = -l_norm.x;
+
+    let p1 = vec3<f32>(v.x, ct * v.y - st * v.z, st * v.y + ct * v.z);
+    let p2 = vec3<f32>(p1.x * ca + p1.y * sa, -p1.x * sa + p1.y * ca, p1.z);
+    return vec3<f32>(p2.x, -p2.z, p2.y);
+}
+
+fn shadow_view_rotate_inv(s: vec3<f32>, light_dir: vec3<f32>, sun_path_rot_deg: f32) -> vec3<f32> {
+    let t = sun_path_rot_deg * DEGREE;
+    let ct = cos(t);
+    let st = sin(t);
+    let lu = vec2<f32>(light_dir.x, ct * light_dir.y - st * light_dir.z);
+    let l_norm = normalize_safe2(lu);
+    let ca = l_norm.y;
+    let sa = -l_norm.x;
+
+    let q1 = vec3<f32>(s.x, s.z, -s.y);
+    let q2 = vec3<f32>(q1.x * ca - q1.y * sa, q1.x * sa + q1.y * ca, q1.z);
+    return vec3<f32>(q2.x, ct * q2.y + st * q2.z, -st * q2.y + ct * q2.z);
+}
+
+// --- Bicubic & Fast Catmull-Rom Filters (exact match to Photon bicubic.glsl) ---
+
+fn bicubic_weights(v: f32) -> vec4<f32> {
+    let n = vec4<f32>(1.0, 2.0, 3.0, 4.0) - vec4<f32>(v);
+    let s = n * n * n;
+    let x = s.x;
+    let y = s.y - 4.0 * s.x;
+    let z = s.z - 4.0 * s.y + 6.0 * s.x;
+    let w = 6.0 - x - y - z;
+    return vec4<f32>(x, y, z, w) * (1.0 / 6.0);
+}
+
+fn bicubic_filter_tex(tex: texture_2d<f32>, samp: sampler, coord_in: vec2<f32>) -> vec4<f32> {
+    let res = vec2<f32>(textureDimensions(tex, 0));
+    let px = vec2<f32>(1.0) / res;
+    var coord = coord_in * res - vec2<f32>(0.5);
+    let fxy = fract(coord);
+    coord -= fxy;
+
+    let xw = bicubic_weights(fxy.x);
+    let yw = bicubic_weights(fxy.y);
+
+    let c = coord.xxyy + vec4<f32>(-0.5, 1.5, -0.5, 1.5);
+    let s = vec4<f32>(xw.xz + xw.yw, yw.xz + yw.yw);
+    let offset = (c + vec4<f32>(xw.yw, yw.yw) / s) * px.xxyy;
+
+    let s0 = textureSampleLevel(tex, samp, offset.xz, 0.0);
+    let s1 = textureSampleLevel(tex, samp, offset.yz, 0.0);
+    let s2 = textureSampleLevel(tex, samp, offset.xw, 0.0);
+    let s3 = textureSampleLevel(tex, samp, offset.yw, 0.0);
+
+    let sx = s.x / (s.x + s.y);
+    let sy = s.z / (s.z + s.w);
+    return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
+
+fn catmull_rom_filter_fast_tex(
+    tex: texture_2d<f32>,
+    samp: sampler,
+    coord: vec2<f32>,
+    sharpness: f32
+) -> vec4<f32> {
+    let res = vec2<f32>(textureDimensions(tex, 0));
+    let px = vec2<f32>(1.0) / res;
+
+    let position = res * coord;
+    let center_position = floor(position - vec2<f32>(0.5)) + vec2<f32>(0.5);
+    let f = position - center_position;
+    let f2 = f * f;
+    let f3 = f * f2;
+
+    let w0 = -sharpness * f3 + 2.0 * sharpness * f2 - sharpness * f;
+    let w1 = (2.0 - sharpness) * f3 - (3.0 - sharpness) * f2 + vec2<f32>(1.0);
+    let w2 = -(2.0 - sharpness) * f3 + (3.0 - 2.0 * sharpness) * f2 + sharpness * f;
+    let w3 = sharpness * f3 - sharpness * f2;
+
+    let w12 = w1 + w2;
+    let tc12 = px * (center_position + w2 / w12);
+    let tc0 = px * (center_position - vec2<f32>(1.0));
+    let tc3 = px * (center_position + vec2<f32>(2.0));
+
+    let l0 = w12.x * w0.y;
+    let l1 = w0.x * w12.y;
+    let l2 = w12.x * w12.y;
+    let l3 = w3.x * w12.y;
+    let l4 = w12.x * w3.y;
+
+    let c0 = textureSampleLevel(tex, samp, vec2<f32>(tc12.x, tc0.y), 0.0);
+    let c1 = textureSampleLevel(tex, samp, vec2<f32>(tc0.x, tc12.y), 0.0);
+    let c2 = textureSampleLevel(tex, samp, vec2<f32>(tc12.x, tc12.y), 0.0);
+    let c3 = textureSampleLevel(tex, samp, vec2<f32>(tc3.x, tc12.y), 0.0);
+    let c4 = textureSampleLevel(tex, samp, vec2<f32>(tc12.x, tc3.y), 0.0);
+
+    let color = c0 * l0 + c1 * l1 + c2 * l2 + c3 * l3 + c4 * l4;
+    return color / (l0 + l1 + l2 + l3 + l4);
+}
+
+// --- 4x4 checkerboard pattern for temporal cloud upscaling (var<private> for Vulkan perf) ---
+
+var<private> CHECKERBOARD_4X4: array<vec2<i32>, 16> = array<vec2<i32>, 16>(
+    vec2<i32>(0, 0), vec2<i32>(2, 0), vec2<i32>(0, 2), vec2<i32>(2, 2),
+    vec2<i32>(1, 1), vec2<i32>(3, 1), vec2<i32>(1, 3), vec2<i32>(3, 3),
+    vec2<i32>(1, 0), vec2<i32>(3, 0), vec2<i32>(1, 2), vec2<i32>(3, 2),
+    vec2<i32>(0, 1), vec2<i32>(2, 1), vec2<i32>(0, 3), vec2<i32>(2, 3),
+);
+
+fn clouds_checkerboard_offset_4x4(idx: u32) -> vec2<i32> {
+    return CHECKERBOARD_4X4[idx & 15u];
 }

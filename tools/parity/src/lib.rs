@@ -344,6 +344,8 @@ pub fn compare_outputs(glsl: &[Vec4f], wgsl: &[Vec4f]) -> DiffStats {
 mod probes_shared;
 #[cfg(test)]
 mod probes_sky;
+#[cfg(test)]
+mod probes_clouds;
 
 #[cfg(test)]
 mod tests {

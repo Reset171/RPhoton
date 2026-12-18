@@ -174,6 +174,12 @@ fn atmosphere_transmittance(mu: f32, r: f32) -> vec3<f32> {
     return clamp01_3(exp(-(AIR_EXTINCTION_MAT * airmass.xyx)));
 }
 
+fn atmosphere_transmittance_pos(pos: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let r = length(pos);
+    let mu = dot(pos, dir) / max(r, 1.0);
+    return atmosphere_transmittance(mu, r);
+}
+
 // --- Light & weather colors (exact 1:1 with Photon include/lighting/colors/*.glsl) ---
 
 fn get_sun_exposure(sun_dir_y: f32, time_sunrise: f32, time_sunset: f32, sun_i_val: f32) -> f32 {
