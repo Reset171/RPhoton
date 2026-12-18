@@ -170,6 +170,19 @@ override white_world: bool = false;
 override fancy_nether_portal: bool = true;
 override debug_view: u32 = 0u;
 
+// Custom (Hardware Ray Tracing)
+override rt_enabled: bool = true;
+override rt_reflections_mode: u32 = 2u; // 0=Off, 1=Solid+Water, 2=Full(+Entities)
+override rt_reflection_samples: i32 = 2;
+override rt_reflection_distance: i32 = 128;
+override rt_shadows_mode: u32 = 2u;     // 0=Off, 1=Contact+Colored, 2=FullSunMoon
+override rt_shadow_softness: f32 = 1.0;
+override rt_gi_mode: u32 = 2u;          // 0=Off, 1=RTAO, 2=RTAO+GI
+override rt_gi_samples: i32 = 2;
+override rt_gi_intensity: f32 = 1.0;
+override rt_block_lights: u32 = 2u;     // 0=Profile, 1=Off, 2=On
+override rt_refraction: bool = true;
+
 // --- Profile-aware effective option getters (1:1 with Photon shaders.properties profiles) ---
 
 fn resolve_profile_bool(opt: u32, prof_default: bool) -> bool {
@@ -219,4 +232,28 @@ fn opt_water_parallax() -> bool {
 
 fn opt_colored_lights() -> bool {
     return resolve_profile_bool(colored_lights_opt, profile >= PROFILE_ULTRA);
+}
+
+fn opt_rt_reflections_mode() -> u32 {
+    if (!rt_enabled || !reflections) { return RT_REFL_OFF; }
+    return rt_reflections_mode;
+}
+
+fn opt_rt_shadows_mode() -> u32 {
+    if (!rt_enabled || !shadows) { return RT_SHADOW_OFF; }
+    return rt_shadows_mode;
+}
+
+fn opt_rt_gi_mode() -> u32 {
+    if (!rt_enabled || opt_shader_ao() == AO_MODE_NONE) { return RT_GI_OFF; }
+    return rt_gi_mode;
+}
+
+fn opt_rt_block_lights() -> bool {
+    if (!rt_enabled || colored_lights_opt == 1u) { return false; }
+    return resolve_profile_bool(rt_block_lights, profile >= PROFILE_ULTRA);
+}
+
+fn opt_rt_refraction() -> bool {
+    return rt_enabled && rt_refraction && refraction_mode != REFRACTION_OFF;
 }

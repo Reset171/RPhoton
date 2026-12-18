@@ -13,6 +13,7 @@
   "page.color_grading": "Цветокоррекция",
   "page.exposure": "Экспозиция",
   "page.misc": "Разное",
+  "page.custom": "Custom",
   "option.profile": "Профиль качества",
   "option.waving_plants": "Колышущиеся растения",
   "option.waving_leaves": "Колышущиеся листья",
@@ -124,5 +125,16 @@
   "option.manual_exposure_value": "Ручная экспозиция",
   "option.white_world": "Белый мир",
   "option.fancy_nether_portal": "Улучшенный портал Нижнего мира",
-  "option.debug_view": "Режим отладки"
+  "option.debug_view": "Режим отладки",
+  "option.rt_enabled": "Аппаратная трассировка лучей",
+  "option.rt_reflections_mode": "RT-отражения",
+  "option.rt_reflection_samples": "Лучи RT-отражений",
+  "option.rt_reflection_distance": "Дальность RT-отражений",
+  "option.rt_shadows_mode": "RT-тени",
+  "option.rt_shadow_softness": "Мягкость RT-теней",
+  "option.rt_gi_mode": "RT AO и непрямой свет",
+  "option.rt_gi_samples": "Лучи RT AO/GI",
+  "option.rt_gi_intensity": "Сила непрямого света",
+  "option.rt_block_lights": "RT-свет блоков",
+  "option.rt_refraction": "RT-преломление"
 }

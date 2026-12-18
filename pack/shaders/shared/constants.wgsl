@@ -171,3 +171,16 @@ const DEBUG_VL_FOG: u32 = 5u;
 const DEBUG_SURFACE_NORMAL: u32 = 6u;
 const DEBUG_SCATTERING_LUT: u32 = 7u;
 const DEBUG_WEATHER: u32 = 8u;
+
+// Custom Horizon Hardware Ray Tracing option indices
+const RT_REFL_OFF: u32 = 0u;
+const RT_REFL_WORLD: u32 = 1u;
+const RT_REFL_FULL: u32 = 2u;
+
+const RT_SHADOW_OFF: u32 = 0u;
+const RT_SHADOW_CONTACT: u32 = 1u;
+const RT_SHADOW_FULL: u32 = 2u;
+
+const RT_GI_OFF: u32 = 0u;
+const RT_GI_AO: u32 = 1u;
+const RT_GI_FULL: u32 = 2u;

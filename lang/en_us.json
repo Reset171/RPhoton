@@ -13,6 +13,7 @@
   "page.color_grading": "Color Grading",
   "page.exposure": "Exposure",
   "page.misc": "Miscellaneous",
+  "page.custom": "Custom",
   "option.profile": "Quality Profile",
   "option.waving_plants": "Waving Plants",
   "option.waving_leaves": "Waving Leaves",
@@ -124,5 +125,16 @@
   "option.manual_exposure_value": "Manual Exposure Bias",
   "option.white_world": "White World",
   "option.fancy_nether_portal": "Fancy Nether Portal",
-  "option.debug_view": "Debug View"
+  "option.debug_view": "Debug View",
+  "option.rt_enabled": "Hardware Ray Tracing",
+  "option.rt_reflections_mode": "RT Reflections",
+  "option.rt_reflection_samples": "RT Reflection Samples",
+  "option.rt_reflection_distance": "RT Reflection Distance",
+  "option.rt_shadows_mode": "RT Shadows",
+  "option.rt_shadow_softness": "RT Shadow Softness",
+  "option.rt_gi_mode": "RT AO & Indirect GI",
+  "option.rt_gi_samples": "RT GI Samples",
+  "option.rt_gi_intensity": "RT GI Intensity",
+  "option.rt_block_lights": "RT Block Lights",
+  "option.rt_refraction": "RT Refraction"
 }

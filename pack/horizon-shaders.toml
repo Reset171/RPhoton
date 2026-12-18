@@ -1885,6 +1885,100 @@ type = "choice"
 values = ["Off", "Sky Map", "Clouds", "Cloud Shadows", "AO", "Volumetric Fog", "Surface Normals", "Scattering LUT", "Weather"]
 default = "Off"
 
+# Custom (Hardware Ray Tracing)
+[[options]]
+id = "rt_enabled"
+name = "Hardware Ray Tracing"
+description = "Master switch for hardware ray tracing features (falls back to standard Photon when RT is unavailable in Horizon)"
+type = "bool"
+default = true
+
+[[options]]
+id = "rt_reflections_mode"
+name = "RT Reflections"
+description = "Trace hardware rays for opaque PBR surfaces, water and translucent glass"
+type = "choice"
+values = ["Off", "Solid + Water", "Full (+Entities)"]
+default = "Full (+Entities)"
+
+[[options]]
+id = "rt_reflection_samples"
+name = "RT Reflection Samples"
+description = "Ray count per pixel for rough LabPBR RT reflections"
+type = "int"
+default = 2
+min = 1
+max = 8
+
+[[options]]
+id = "rt_reflection_distance"
+name = "RT Reflection Distance"
+description = "Maximum ray tracing distance in blocks for reflections"
+type = "int"
+default = 128
+min = 32
+max = 256
+
+[[options]]
+id = "rt_shadows_mode"
+name = "RT Shadows"
+description = "Hardware ray-traced sun and moon shadows (with colored stained glass and contact precision)"
+type = "choice"
+values = ["Off", "Contact + Colored", "Full Sun & Moon"]
+default = "Full Sun & Moon"
+
+[[options]]
+id = "rt_shadow_softness"
+name = "RT Shadow Softness"
+description = "Angular penumbra scale for RT sun and moon shadows"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.5
+step = 0.1
+
+[[options]]
+id = "rt_gi_mode"
+name = "RT AO & Indirect GI"
+description = "Hardware ray-traced ambient occlusion and single-bounce colored diffuse global illumination"
+type = "choice"
+values = ["Off", "RT AO Only", "RT AO + Indirect GI"]
+default = "RT AO + Indirect GI"
+
+[[options]]
+id = "rt_gi_samples"
+name = "RT GI Samples"
+description = "Hemisphere ray count per pixel in the half-res RT AO/GI pass"
+type = "int"
+default = 2
+min = 1
+max = 8
+
+[[options]]
+id = "rt_gi_intensity"
+name = "RT GI Intensity"
+description = "Strength of colored indirect bounce lighting from sunlight, sky, and emissive blocks"
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.5
+step = 0.1
+
+[[options]]
+id = "rt_block_lights"
+name = "RT Block Lights"
+description = "Hardware ray-traced local block light occlusion and colored stained-glass transmission"
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "On"
+
+[[options]]
+id = "rt_refraction"
+name = "RT Refraction"
+description = "Physically accurate Snell ray-traced refraction through water and glass"
+type = "bool"
+default = true
+
 # ----------------------
 #   Settings Pages
 # ----------------------
@@ -1894,7 +1988,7 @@ id = "main"
 name = "RPhoton (Photon Port)"
 columns = 2
 items = [
-  "profile", "",
+  "profile", "page:custom",
   "page:world", "page:lighting",
   "page:sky", "page:fog",
   "page:materials", "page:water",
@@ -2049,4 +2143,18 @@ columns = 2
 items = [
   "white_world", "fancy_nether_portal",
   "debug_view",
+]
+
+[[pages]]
+id = "custom"
+name = "Custom"
+description = "Custom author settings & Horizon Hardware Ray Tracing controls"
+columns = 2
+items = [
+  "rt_enabled", "rt_block_lights",
+  "rt_reflections_mode", "rt_refraction",
+  "rt_reflection_samples", "rt_reflection_distance",
+  "rt_shadows_mode", "rt_shadow_softness",
+  "rt_gi_mode", "rt_gi_samples",
+  "rt_gi_intensity", "",
 ]
