@@ -56,6 +56,7 @@ files = [
   "shaders/surface/material_pbr.wgsl",
   "shaders/lighting/bsdf.wgsl",
   "shaders/lighting/shadows.wgsl",
+  "shaders/lighting/rt_common.wgsl",
   "shaders/lighting/diffuse.wgsl",
   "shaders/surface/water.wgsl",
 ]
@@ -85,6 +86,7 @@ files = [
   "shaders/surface/material_pbr.wgsl",
   "shaders/lighting/bsdf.wgsl",
   "shaders/lighting/shadows.wgsl",
+  "shaders/lighting/rt_common.wgsl",
   "shaders/lighting/diffuse.wgsl",
 ]
 coverage = "engine"
@@ -358,9 +360,10 @@ writes = ["clouds_history", "clouds_data"]
 name = "Half-res ambient occlusion"
 compute = true
 file = "shaders/post/p3_ao.wgsl"
+files = ["shaders/lighting/rt_common.wgsl"]
 dispatch = "pixels"
 workgroup = [8, 8, 1]
-reads = ["frame_state_buf", "ao_history_previous", "ao_meta_previous"]
+reads = ["frame_state_buf", "sky_map", "sky_sh_buf", "ao_history_previous", "ao_meta_previous"]
 writes = ["ao_history", "ao_meta"]
 
 [[post]]
@@ -405,6 +408,7 @@ files = [
   "shaders/fog/simple_fog.wgsl",
   "shaders/fog/overworld_fog.wgsl",
   "shaders/lighting/bsdf.wgsl",
+  "shaders/lighting/rt_common.wgsl",
   "shaders/lighting/reflections.wgsl",
 ]
 reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data", "ao_history", "vl_scat", "vl_trans"]

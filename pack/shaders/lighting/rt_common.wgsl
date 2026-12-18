@@ -1,0 +1,196 @@
+// RPhoton shared Hardware Ray Tracing helpers for Horizon Shader API 0.2.
+// Included in [material], [entity], p3_ao, and p5_composite (never in [vertex] / [sky]).
+// Keeps RT trace call sites minimal (Vulkan traversal rule) and degrades to 0 when
+// frame.has_ray_tracing == 0u or rt_enabled == false.
+
+fn rt_is_active() -> bool {
+    return rt_enabled && frame.has_ray_tracing == 1u;
+}
+
+fn rt_layer_mask(include_entities: bool, include_translucent: bool) -> u32 {
+    var layers = RAY_SOLID;
+    if (include_translucent) {
+        layers |= RAY_TRANSLUCENT;
+    }
+    if (include_entities) {
+        layers |= RAY_ENTITY;
+    }
+    return layers;
+}
+
+fn rt_ray_origin(scene_pos: vec3<f32>, geom_normal: vec3<f32>) -> vec3<f32> {
+    let dist = length(scene_pos);
+    return scene_pos + geom_normal * (0.015 + 0.0005 * dist);
+}
+
+fn rt_ray_block_entry(origin: vec3<f32>, direction: vec3<f32>, center: vec3<f32>) -> f32 {
+    let tiny = vec3<f32>(1e-6);
+    let inv_d = vec3<f32>(1.0) / select(direction, tiny, abs(direction) < tiny);
+    let a = (center - vec3<f32>(0.5) - origin) * inv_d;
+    let b = (center + vec3<f32>(0.5) - origin) * inv_d;
+    let near_t = min(a, b);
+    return max(max(near_t.x, near_t.y), near_t.z);
+}
+
+fn rt_sample_cosine_hemisphere(normal: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
+    let r = sqrt(clamp01(u.x));
+    let phi = TAU * u.y;
+    let sin_phi = sin(phi);
+    let cos_phi = cos(phi);
+    let local = vec3<f32>(r * cos_phi, r * sin_phi, sqrt(max0(1.0 - u.x)));
+    return get_tbn_matrix(normal) * local;
+}
+
+fn rt_sun_cone_dir(base_dir: vec3<f32>, cone_angle_rad: f32, u: vec2<f32>) -> vec3<f32> {
+    if (cone_angle_rad <= 1e-5) {
+        return base_dir;
+    }
+    let cos_max = cos(min(cone_angle_rad, 0.25));
+    let cos_theta = mix(cos_max, 1.0, clamp01(u.x));
+    let sin_theta = sqrt(max0(1.0 - cos_theta * cos_theta));
+    let phi = TAU * u.y;
+    let tbn = get_tbn_matrix(base_dir);
+    return normalize_safe3(
+        tbn[0] * (cos(phi) * sin_theta) + tbn[1] * (sin(phi) * sin_theta) + tbn[2] * cos_theta
+    );
+}
+
+fn rt_eval_hit_sky_ambient(normal: vec3<f32>, skylight: f32, dir_lighting: f32) -> vec3<f32> {
+    let is_overworld = frame.dimension == 0;
+    var amb = vec3<f32>(0.0);
+    if (is_overworld && sh_skylight) {
+        let sh = Sh3(
+            mat3x3<f32>(sky_sh_buf[0].rgb, sky_sh_buf[1].rgb, sky_sh_buf[2].rgb),
+            mat3x3<f32>(sky_sh_buf[3].rgb, sky_sh_buf[4].rgb, sky_sh_buf[5].rgb),
+            mat3x3<f32>(sky_sh_buf[6].rgb, sky_sh_buf[7].rgb, sky_sh_buf[8].rgb)
+        );
+        let up_col = max0_3(sky_sh_buf[9].rgb);
+        let eval_col = max0_3(sh_evaluate_irradiance(sh, normal, 1.0));
+        amb = mix(up_col, eval_col, sqr(skylight));
+    } else {
+        let raw_amb = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
+        amb = raw_amb * select(1.0, skylight_i, is_overworld);
+    }
+    if (frame.dimension == -1) {
+        amb = 16.0 * dir_lighting * mix(amb, vec3<f32>(dot(amb, LUMINANCE_REC2020)), 0.5);
+    }
+    return amb * select(1.0, sqr(skylight), is_overworld);
+}
+
+fn rt_eval_hit_emission(hit: RayHit, alb_working: vec3<f32>) -> vec3<f32> {
+    if (hit.entity || !hardcoded_emission && !specular_mapping) {
+        return vec3<f32>(0.0);
+    }
+    var em_factor = 0.0;
+    if (specular_mapping && block_pbr_maps()) {
+        let spec_a = hit_specular_map(hit).a;
+        if (spec_a > EPS && spec_a < 0.998) {
+            em_factor = spec_a * spec_a;
+        }
+    }
+    if (em_factor <= EPS && hardcoded_emission && hit.emission > EPS) {
+        let lum_boost = smoothstep(0.12, 0.72, max_of3(alb_working));
+        let is_fluid_lava = hit.fluid == 2u || hit.material == MAT_LIGHT_LAVA;
+        em_factor = hit.emission * select(0.12 + 0.88 * lum_boost, 0.65, is_fluid_lava);
+    }
+    if (em_factor <= EPS) {
+        return vec3<f32>(0.0);
+    }
+    return alb_working * (em_factor * 40.0 * emission_strength);
+}
+
+fn rt_eval_hit_colored_emitters(scene_pos: vec3<f32>, hit_normal: vec3<f32>, dir_lighting: f32) -> vec3<f32> {
+    let cell_range = ray_lights_near(scene_pos);
+    let count = min(cell_range.y, 10u);
+    var acc = vec3<f32>(0.0);
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let li = ray_light_at(cell_range.x + i);
+        let rl = ray_light(li);
+        if (rl.level <= 0.0) {
+            continue;
+        }
+        let to_l = rl.position - scene_pos;
+        let dist_sq = dot(to_l, to_l);
+        let dist = sqrt(max(dist_sq, EPS));
+        if (dist >= rl.level) {
+            continue;
+        }
+        let dir = to_l / dist;
+        let facing = dot(hit_normal, dir);
+        if (facing <= 0.0) {
+            continue;
+        }
+        let ndl = facing * 0.75 + 0.25;
+        let att = sqr(clamp01(1.0 - dist / rl.level)) / (1.0 + 0.35 * dist_sq);
+        let lc = rec709_to_working(max0_3(rl.color));
+        acc += lc * (att * ndl * 3.8 * blocklight_i);
+    }
+    return acc * dir_lighting;
+}
+
+// Compute physical Rec.2020 HDR radiance leaving a RayHit surface.
+// `direct_vis` is provided by the caller (e.g. RT shadow ray in GI pass or shadow_map in composite).
+fn rt_eval_hit_radiance(
+    hit: RayHit,
+    direct_vis: f32,
+    use_colored_lights: bool
+) -> vec3<f32> {
+    var alb_lin709 = max0_3(hit.albedo.rgb * hit.tint.rgb);
+    if (white_world) {
+        alb_lin709 = vec3<f32>(1.0);
+    }
+    var alb_working = rec709_to_working(alb_lin709);
+    if (hit.entity) {
+        alb_working *= clamp(hit.shade, 0.25, 1.0);
+    }
+
+    let hit_light = clamp01_2(hit.light);
+    let hit_ao = select(1.0, clamp(hit.ao, 0.15, 1.0), !hit.entity);
+    let dir_lighting = (0.9 + 0.1 * hit.normal.x) * (0.8 + 0.2 * abs(hit.normal.y));
+    let time_noon = frame_state_buf[FS_TIME_WEIGHTS].y;
+
+    var lighting = vec3<f32>(0.0);
+
+    // Direct sun/moon/End light
+    if (frame.dimension != -1) {
+        let NoL = max0(dot(hit.normal, frame.light_direction));
+        let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+        let diffuse = lift(NoL, 0.25 * rcp(max(shading_strength, 0.01))) * direct_vis;
+        let bounced = 0.033 * (1.0 - direct_vis) * (1.0 - 0.1 * max0(hit.normal.y))
+                    * pow4(hit_light.y) * BOUNCED_LIGHT_I;
+        lighting += (vec3<f32>(diffuse) + vec3<f32>(bounced)) * light_col;
+    }
+
+    // Skylight / Nether / End ambient
+    lighting += rt_eval_hit_sky_ambient(hit.normal, hit_light.y, dir_lighting) * hit_ao;
+
+    // Vanilla blocklight + optional colored emitter grid (no nested trace inside reflection eval)
+    let bl_color = get_blocklight_color_base(blocklight_i);
+    let bl_falloff = get_blocklight_falloff(
+        hit_light.x,
+        hit_light.y,
+        hit_ao,
+        time_noon,
+        frame.darkness,
+        frame.time
+    );
+    var block_l = (bl_falloff * dir_lighting) * (BLOCKLIGHT_SCALE * bl_color);
+    if (use_colored_lights) {
+        let colored = rt_eval_hit_colored_emitters(hit.position, hit.normal, dir_lighting);
+        let vanilla_contrib = exp2(-4.0 * dot(colored, LUMINANCE_REC2020));
+        let bl_lum = vec3<f32>(dot(block_l, LUMINANCE_REC2020));
+        block_l = colored + mix(bl_lum, block_l, 0.5) * block_l * 0.5 * vanilla_contrib;
+    }
+    lighting += block_l;
+
+    // Overworld cave floor + night vision
+    if (frame.dimension == 0) {
+        lighting += 0.15 * CAVE_LIGHTING_I * dir_lighting * hit_ao * (1.0 - hit_light.y * hit_light.y)
+                  * (1.0 - 0.7 * frame.darkness);
+        lighting += frame.night_vision * 1.5 * dir_lighting * hit_ao;
+    }
+
+    let lit = max0_3(lighting) * alb_working * RCP_PI;
+    let emission = rt_eval_hit_emission(hit, alb_working);
+    return lit + emission;
+}

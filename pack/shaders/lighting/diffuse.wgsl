@@ -7,34 +7,8 @@
 const SSS_DENSITY: f32 = 14.0;
 const NIGHT_VISION_SCALE: f32 = 1.5;
 const METAL_DIFFUSE_AMOUNT: f32 = 0.5;
-const BLOCKLIGHT_SCALE: f32 = 6.0;
-
 // --- Pure lighting & fog functions (directly verified in GPU parity probes) ---
-
-fn get_blocklight_color_base(bl_i: f32) -> vec3<f32> {
-    return from_srgb(vec3<f32>(1.00, 0.75, 0.63)) * bl_i;
-}
-
-fn get_blocklight_falloff(
-    blocklight: f32,
-    skylight: f32,
-    ao: f32,
-    time_noon: f32,
-    darkness_factor: f32,
-    time_sec: f32
-) -> f32 {
-    var falloff = pow8(blocklight) + 0.18 * sqr(blocklight) + 0.16 * dampen(blocklight);
-    falloff *= mix(cube(ao), 1.0, clamp01(falloff));
-    falloff *= mix(
-        1.0,
-        ao * dampen(abs(cos(2.0 * time_sec))) * 0.67 + 0.2,
-        darkness_factor
-    );
-    falloff *= 1.0 - 0.2 * time_noon * skylight - 0.2 * skylight;
-    falloff += min(2.7 * pow12(blocklight), 0.9);
-    falloff *= smoothstep(0.0, 0.125, blocklight);
-    return falloff;
-}
+// (get_blocklight_color_base & get_blocklight_falloff live in shared/space.wgsl for rt_common parity)
 
 fn get_skylight_falloff(skylight: f32, is_overworld: bool) -> f32 {
     return select(1.0, sqr(skylight), is_overworld);
@@ -84,18 +58,20 @@ fn sss_approx_blur(
     return vec3<f32>(sss) + sheen * sheen_amount;
 }
 
-// --- Hardware RT stained-glass transmission step (Tier 2 Ultra Colored Lights) ---
-// Used strictly inside fragment material()/entity() when opt_colored_lights() && has_ray_tracing == 1u.
+// --- Hardware RT stained-glass transmission step (Tier 2 Colored Lights & RT Sun Shadows) ---
+// Used strictly inside fragment material()/entity() when rt_common + ray_step are enabled.
 
 struct RayState {
     tint: vec3<f32>,
     blocked: bool,
+    hit_dist: f32,
 };
 
 fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
     if (c.layer == RAY_SOLID) {
         if (candidate_stops(c)) {
             (*state).blocked = true;
+            (*state).hit_dist = min((*state).hit_dist, c.distance);
             return RAY_STOP | RAY_END;
         }
         return RAY_PASS;
@@ -114,15 +90,6 @@ fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
         }
     }
     return RAY_PASS;
-}
-
-fn ray_light_block_entry(origin: vec3<f32>, direction: vec3<f32>, center: vec3<f32>) -> f32 {
-    let tiny = vec3<f32>(1e-6);
-    let inv_d = vec3<f32>(1.0) / select(direction, tiny, abs(direction) < tiny);
-    let a = (center - vec3<f32>(0.5) - origin) * inv_d;
-    let b = (center + vec3<f32>(0.5) - origin) * inv_d;
-    let near_t = min(a, b);
-    return max(max(near_t.x, near_t.y), near_t.z);
 }
 
 // --- Full Stage Lighting (Blocklight, SH Skylight, Diffuse, Border/Common Fog) ---
@@ -147,7 +114,7 @@ fn get_block_lighting(
     );
     let mc_blocklight = (bl_falloff * directional_lighting) * (BLOCKLIGHT_SCALE * bl_color);
 
-    if (!opt_colored_lights()) {
+    if (!opt_colored_lights() && !opt_rt_block_lights()) {
         return mc_blocklight;
     }
 
@@ -166,8 +133,8 @@ fn get_block_lighting(
         lpv_blocklight = chroma * lpv_energy * clamp01(grid_sample.a * 1.8);
     }
 
-    // Tier 2 (Ultra + hardware RT): trace nearby emitters through stained glass for crisp tinted shadows
-    if (frame.has_ray_tracing == 1u) {
+    // Tier 2 (Custom RT Block Lights / Ultra + hardware RT): trace nearby emitters through stained glass
+    if (rt_is_active() && opt_rt_block_lights()) {
         let cell_range = ray_lights_near(scene_pos);
         let count = min(cell_range.y, 16u);
         if (count > 0u) {
@@ -190,8 +157,8 @@ fn get_block_lighting(
                 if (facing <= 0.0) {
                     continue;
                 }
-                var state = RayState(vec3<f32>(1.0), false);
-                let reach = ray_light_block_entry(origin, dir, rl.position) - 0.01;
+                var state = RayState(vec3<f32>(1.0), false, 1e6);
+                let reach = rt_ray_block_entry(origin, dir, rl.position) - 0.01;
                 if (reach > 0.0) {
                     let _hit = trace_step(origin, dir, reach, RAY_SOLID | RAY_TRANSLUCENT, &state);
                 }
@@ -202,7 +169,8 @@ fn get_block_lighting(
                     rt_accum += lc * state.tint * (att * ndl * 4.5 * blocklight_i);
                 }
             }
-            lpv_blocklight = mix(lpv_blocklight, rt_accum * ao * directional_lighting, 0.65);
+            let rt_mix = select(0.65, 0.75, !opt_colored_lights());
+            lpv_blocklight = mix(lpv_blocklight, rt_accum * ao * directional_lighting, rt_mix);
         }
     }
 

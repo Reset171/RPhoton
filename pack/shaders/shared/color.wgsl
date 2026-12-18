@@ -163,3 +163,30 @@ fn isolate_hue(hsl: vec3<f32>, center: f32, width: f32) -> f32 {
     }
     return pulse_periodic(hsl.x * 360.0, center, width, 360.0);
 }
+
+// --- Shared Photon blocklight color & falloff (used by diffuse.wgsl & rt_common.wgsl) ---
+
+fn get_blocklight_color_base(bl_i: f32) -> vec3<f32> {
+    return from_srgb(vec3<f32>(1.00, 0.75, 0.63)) * bl_i;
+}
+
+fn get_blocklight_falloff(
+    blocklight: f32,
+    skylight: f32,
+    ao: f32,
+    time_noon: f32,
+    darkness_factor: f32,
+    time_sec: f32
+) -> f32 {
+    var falloff = pow8(blocklight) + 0.18 * sqr(blocklight) + 0.16 * dampen(blocklight);
+    falloff *= mix(cube(ao), 1.0, clamp01(falloff));
+    falloff *= mix(
+        1.0,
+        ao * dampen(abs(cos(2.0 * time_sec))) * 0.67 + 0.2,
+        darkness_factor
+    );
+    falloff *= 1.0 - 0.2 * time_noon * skylight - 0.2 * skylight;
+    falloff += min(2.7 * pow12(blocklight), 0.9);
+    falloff *= smoothstep(0.0, 0.125, blocklight);
+    return falloff;
+}
