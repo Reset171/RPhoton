@@ -402,9 +402,9 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
                         if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {
                             let cand_t = clamp(vec2<i32>(h_uv * full_dims_f), vec2<i32>(0), max_t);
                             let depth_refr = textureLoad(opaque_depth, cand_t, 0);
-                            if (depth_refr > 0.0 && depth_refr <= front_depth) {
+                            if (depth_refr > 0.0) {
                                 let slin_z = screen_depth_to_linear_z(frame.projection_inverse, depth_refr);
-                                if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
+                                if (abs(slin_z - hlin_z) < max(0.55, hlin_z * 0.045)) {
                                     refr_uv = h_uv;
                                     used_screen = true;
                                 }
@@ -417,6 +417,11 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
                             dv = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
                         }
                         rt_refr_col = rt_eval_hit_radiance(hit, dv, opt_rt_block_lights());
+                        // water_absorption_approx() already applies absorption for `layer_dist`; only absorb extra refracted depth.
+                        if (frame.eye_in == 0u) {
+                            let extra_depth = clamp(hit.distance - layer_dist, 0.0, 4.5);
+                            rt_refr_col *= exp(-water_base_absorption_coeff() * extra_depth);
+                        }
                         use_rt_refr_col = true;
                     }
                 } else {

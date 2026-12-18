@@ -47,5 +47,45 @@ class TestE2EMetrics(unittest.TestCase):
         self.assertEqual(h_mag["magenta_ratio"], 1.0)
 
 
+class TestCustomRtManifest(unittest.TestCase):
+    def test_custom_page_and_rt_options_are_wired(self) -> None:
+        import json
+        import tomllib
+        from tools.build.package import PACK_DIR, ROOT
+
+        manifest = tomllib.loads((PACK_DIR / "horizon-shaders.toml").read_text(encoding="utf-8"))
+        pages = {p["id"]: p for p in manifest.get("pages", [])}
+        self.assertIn("custom", pages)
+        self.assertIn("page:custom", pages["main"]["items"])
+
+        rt_ids = [
+            "rt_enabled",
+            "rt_reflections_mode",
+            "rt_reflection_samples",
+            "rt_reflection_distance",
+            "rt_shadows_mode",
+            "rt_shadow_softness",
+            "rt_gi_mode",
+            "rt_gi_samples",
+            "rt_gi_intensity",
+            "rt_block_lights",
+            "rt_refraction",
+        ]
+        options = manifest.get("options", [])
+        self.assertLessEqual(len(options), 128)
+        opt_ids = {o["id"] for o in options}
+        for oid in rt_ids:
+            self.assertIn(oid, opt_ids)
+            self.assertIn(oid, pages["custom"]["items"])
+
+        en = json.loads((ROOT / "lang" / "en_us.json").read_text(encoding="utf-8"))
+        ru = json.loads((ROOT / "lang" / "ru_ru.json").read_text(encoding="utf-8"))
+        self.assertIn("page.custom", en)
+        self.assertIn("page.custom", ru)
+        for oid in rt_ids:
+            self.assertIn(f"option.{oid}", en)
+            self.assertIn(f"option.{oid}", ru)
+
+
 if __name__ == "__main__":
     unittest.main()
