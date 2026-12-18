@@ -336,91 +336,166 @@ fn get_filtered_shadows(
 ) -> vec3<f32> {
     *sss_depth = 0.0;
 
-    if (!shadows || frame.has_shadow == 0u) {
+    let rt_mode = select(RT_SHADOW_OFF, opt_rt_shadows_mode(), rt_is_active());
+    if (!shadows || (frame.has_shadow == 0u && rt_mode == RT_SHADOW_OFF)) {
         *distance_fade = 1.0;
         return vec3<f32>(1.0);
     }
 
     let NoL = dot(flat_normal, frame.light_direction);
-    let bias = get_shadow_bias(scene_pos_in, flat_normal, NoL);
-
-    // Light leaking prevention (Complementary Reimagined, 1:1 with Photon pcss.glsl:205-207)
-    var edge_factor = vec3<f32>(0.1) - 0.2 * fract(scene_pos_in + frame.camera_position + flat_normal * 0.01);
-    edge_factor -= edge_factor * skylight;
-
-    var scene_pos = scene_pos_in;
-    if (PIXELATED_SHADOWS) {
-        const PIXEL_SCALE: f32 = 16.0;
-        let wp = scene_pos + frame.camera_position;
-        scene_pos = floor(wp * PIXEL_SCALE + vec3<f32>(0.01)) * rcp(PIXEL_SCALE)
-                  + vec3<f32>(0.5 / PIXEL_SCALE) - frame.camera_position;
-    }
-
-    let biased_pos = scene_pos + bias + edge_factor;
-    let shadow_clip = frame.shadow_view_proj * vec4<f32>(biased_pos, 1.0);
-    let shadow_screen_pos = vec3<f32>(shadow_clip_to_uv(shadow_clip.xy), min(shadow_clip.z, 1.0));
-
-    *distance_fade = get_shadow_distance_fade(
-        scene_pos,
-        shadow_screen_pos,
-        frame.shadow_distance,
-        frame.render_distance
-    );
-    if (*distance_fade >= 1.0) {
-        return vec3<f32>(1.0);
-    }
-
+    let world_pos = scene_pos_in + frame.camera_position;
+    let use_color = opt_shadow_color();
     let pixel_xy = vec2<i32>(screen_uv * frame.resolution);
     let blue_n = textureLoad(noise, pixel_xy & vec2<i32>(511), 0).b;
     let dither = r1_seed(i32(frame.frame_index), blue_n);
+    let dither_2d = r2_seed(i32(frame.frame_index), vec2<f32>(blue_n, r1_next(blue_n)));
 
-    let use_vps = opt_shadow_vps();
-    let use_color = opt_shadow_color();
-    var penumbra_size = 0.0;
+    // Single written trace_step call (Vulkan RT traversal efficiency rule) shared by Full & Contact RT shadows
+    let xz_dist = max(abs(scene_pos_in.x), abs(scene_pos_in.z));
+    let in_rt_range = rt_mode != RT_SHADOW_OFF && frame.ray_distance > 1.0 && xz_dist < frame.ray_distance;
+    let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+    let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
+    let cone_rad = select(0.0, light_rad * rt_shadow_softness, frame.dimension == 0);
+    var cone_dir = rt_sun_cone_dir(frame.light_direction, cone_rad, dither_2d);
+    if (NoL > 1e-3 && dot(cone_dir, flat_normal) <= 1e-3) {
+        cone_dir = frame.light_direction;
+    }
 
-    if (use_vps) {
-        let blocker = blocker_search(scene_pos, dither, sss_amount > EPS);
-        *sss_depth = blocker.y;
+    let full_rt_active = in_rt_range && rt_mode == RT_SHADOW_FULL;
+    let rt_fade = linear_step(0.85 * frame.ray_distance, frame.ray_distance, xz_dist);
 
+    // Shadow map path (skipped inside RT range when Full Sun & Moon mode replaces it)
+    var map_sh = vec3<f32>(1.0);
+    var map_fade = 1.0;
+    var map_sss_depth = 0.0;
+
+    if (!full_rt_active && frame.has_shadow == 1u) {
+        let bias = get_shadow_bias(scene_pos_in, flat_normal, NoL);
+        var edge_factor = vec3<f32>(0.1) - 0.2 * fract(world_pos + flat_normal * 0.01);
+        edge_factor -= edge_factor * skylight;
+
+        var scene_pos = scene_pos_in;
+        if (PIXELATED_SHADOWS) {
+            const PIXEL_SCALE: f32 = 16.0;
+            scene_pos = floor(world_pos * PIXEL_SCALE + vec3<f32>(0.01)) * rcp(PIXEL_SCALE)
+                      + vec3<f32>(0.5 / PIXEL_SCALE) - frame.camera_position;
+        }
+
+        let biased_pos = scene_pos + bias + edge_factor;
+        let shadow_clip = frame.shadow_view_proj * vec4<f32>(biased_pos, 1.0);
+        let shadow_screen_pos = vec3<f32>(shadow_clip_to_uv(shadow_clip.xy), min(shadow_clip.z, 1.0));
+        map_fade = get_shadow_distance_fade(
+            scene_pos,
+            shadow_screen_pos,
+            frame.shadow_distance,
+            frame.render_distance
+        );
+
+        if (map_fade < 1.0) {
+            let use_vps = opt_shadow_vps();
+            var penumbra_size = 0.0;
+            var map_blocked = false;
+            var map_all_lit = false;
+
+            if (use_vps) {
+                let blocker = blocker_search(scene_pos, dither, sss_amount > EPS);
+                map_sss_depth = blocker.y;
+                if (NoL < 1e-3) {
+                    map_sh = vec3<f32>(0.0);
+                    map_blocked = true;
+                } else if (blocker.x < EPS) {
+                    map_sh = vec3<f32>(1.0);
+                    map_all_lit = true;
+                } else {
+                    let depth_span = shadow_depth_span_blocks();
+                    let dist_blocks = max0(shadow_screen_pos.z - blocker.x) * depth_span;
+                    let photon_dz = dist_blocks * (0.2 / 256.0);
+                    let photon_blocker_z = max(0.5 - photon_dz, 0.1);
+                    penumbra_size = 16.0 * shadow_penumbra_scale * photon_dz / photon_blocker_z;
+                    penumbra_size *= 5.0 - 4.0 * cloud_shadows_val;
+                    penumbra_size = min(penumbra_size, SHADOW_BLOCKER_SEARCH_RADIUS);
+                    penumbra_size *= rcp(max(frame.shadow_distance, 1.0));
+                }
+            } else {
+                let pixel_size = rcp(max(frame.shadow_resolution, 1.0));
+                penumbra_size = sqrt(0.5) * pixel_size * shadow_penumbra_scale;
+                penumbra_size *= 1.0 + 7.0 * sss_amount;
+            }
+
+            if (!map_blocked && !map_all_lit) {
+                let biased_t = scene_pos + bias;
+                let shadow_clip_t = frame.shadow_view_proj * vec4<f32>(biased_t, 1.0);
+                let shadow_screen_t = vec3<f32>(shadow_clip_to_uv(shadow_clip_t.xy), min(shadow_clip_t.z, 1.0));
+                if (shadow_pcf) {
+                    map_sh = eval_shadow_pcf(
+                        shadow_screen_pos,
+                        shadow_clip.xy,
+                        shadow_screen_t,
+                        shadow_clip_t.xy,
+                        world_pos,
+                        penumbra_size,
+                        dither,
+                        use_color
+                    );
+                } else {
+                    map_sh = shadow_basic(shadow_screen_pos, world_pos, use_color);
+                }
+            }
+        }
+    }
+
+    // Decide whether we invoke the single hardware RT shadow ray
+    let contact_needs_near = (rt_mode == RT_SHADOW_CONTACT) && (map_fade < 1.0) && (NoL > 1e-3) && (max_of3(map_sh) > 1e-3);
+    let contact_needs_far = (rt_mode == RT_SHADOW_CONTACT) && (map_fade > 0.01) && (NoL > 1e-3 || sss_amount > EPS);
+    let do_rt_trace = in_rt_range && (full_rt_active || contact_needs_near || contact_needs_far) && (NoL > 1e-3 || sss_amount > EPS);
+
+    var rt_sh = vec3<f32>(1.0);
+    var rt_sss_depth = 0.0;
+    var rt_blocked = false;
+
+    if (do_rt_trace) {
+        let rt_origin = rt_ray_origin(scene_pos_in, flat_normal);
+        let far_reach = min(max(frame.ray_distance * 1.45, 64.0), 384.0);
+        let rt_reach = select(10.0, far_reach, full_rt_active || contact_needs_far);
+        let rt_layers = rt_layer_mask(true, use_color || opt_water_caustics());
+        var state = RayState(vec3<f32>(1.0), false, 1e6, false);
+        let rh = trace_step(rt_origin, cone_dir, rt_reach, rt_layers, &state);
+        if (state.blocked) {
+            rt_blocked = true;
+            rt_sh = vec3<f32>(0.0);
+            rt_sss_depth = clamp(max0(rh.distance) * 0.9, 0.35, 6.0);
+        } else {
+            rt_sh = state.tint;
+            if (state.in_water && opt_water_caustics()) {
+                rt_sh *= eval_water_caustics_at(world_pos);
+            }
+            if (NoL <= 1e-3 && sss_amount > EPS) {
+                rt_sss_depth = 0.25;
+            }
+        }
+    }
+
+    if (full_rt_active) {
+        *distance_fade = rt_fade;
+        *sss_depth = rt_sss_depth;
         if (NoL < 1e-3) {
             return vec3<f32>(0.0);
         }
-        if (blocker.x < EPS) {
-            return vec3<f32>(1.0);
+        return rt_sh * get_lightmap_light_leak_prevention(skylight);
+    }
+
+    *distance_fade = map_fade;
+    *sss_depth = map_sss_depth;
+    if (rt_mode == RT_SHADOW_CONTACT && in_rt_range) {
+        if (contact_needs_far) {
+            let distant_rt = select(rt_sh * get_lightmap_light_leak_prevention(skylight), vec3<f32>(0.0), NoL < 1e-3 || rt_blocked);
+            *distance_fade = min(map_fade, rt_fade);
+            *sss_depth = mix(map_sss_depth, rt_sss_depth, map_fade);
+            return mix(map_sh * select(vec3<f32>(1.0), rt_sh, contact_needs_near), distant_rt, map_fade);
         }
-
-        // Map Horizon ortho depth delta into Photon's exact world-space penumbra scale
-        let depth_span = shadow_depth_span_blocks();
-        let dist_blocks = max0(shadow_screen_pos.z - blocker.x) * depth_span;
-        let photon_dz = dist_blocks * (0.2 / 256.0);
-        let photon_blocker_z = max(0.5 - photon_dz, 0.1);
-
-        penumbra_size = 16.0 * shadow_penumbra_scale * photon_dz / photon_blocker_z;
-        penumbra_size *= 5.0 - 4.0 * cloud_shadows_val;
-        penumbra_size = min(penumbra_size, SHADOW_BLOCKER_SEARCH_RADIUS);
-        penumbra_size *= rcp(max(frame.shadow_distance, 1.0));
-    } else {
-        let pixel_size = rcp(max(frame.shadow_resolution, 1.0));
-        penumbra_size = sqrt(0.5) * pixel_size * shadow_penumbra_scale;
-        penumbra_size *= 1.0 + 7.0 * sss_amount;
+        if (contact_needs_near && rt_blocked) {
+            return vec3<f32>(0.0);
+        }
     }
-
-    let biased_t = scene_pos + bias;
-    let shadow_clip_t = frame.shadow_view_proj * vec4<f32>(biased_t, 1.0);
-    let shadow_screen_t = vec3<f32>(shadow_clip_to_uv(shadow_clip_t.xy), min(shadow_clip_t.z, 1.0));
-
-    let world_pos = scene_pos + frame.camera_position;
-    if (shadow_pcf) {
-        return eval_shadow_pcf(
-            shadow_screen_pos,
-            shadow_clip.xy,
-            shadow_screen_t,
-            shadow_clip_t.xy,
-            world_pos,
-            penumbra_size,
-            dither,
-            use_color
-        );
-    }
-    return shadow_basic(shadow_screen_pos, world_pos, use_color);
+    return map_sh;
 }

@@ -65,19 +65,23 @@ struct RayState {
     tint: vec3<f32>,
     blocked: bool,
     hit_dist: f32,
+    in_water: bool,
 };
 
 fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
-    if (c.layer == RAY_SOLID) {
+    if (c.layer == RAY_SOLID || c.layer == RAY_ENTITY) {
         if (candidate_stops(c)) {
             (*state).blocked = true;
             (*state).hit_dist = min((*state).hit_dist, c.distance);
-            return RAY_STOP | RAY_END;
+            return RAY_STOP;
         }
         return RAY_PASS;
     }
     if (c.layer == RAY_TRANSLUCENT) {
         if (candidate_fluid(c) == 1u) {
+            if (c.distance > 0.05) {
+                (*state).in_water = true;
+            }
             return RAY_PASS;
         }
         let mid = candidate_material(c);
@@ -157,7 +161,7 @@ fn get_block_lighting(
                 if (facing <= 0.0) {
                     continue;
                 }
-                var state = RayState(vec3<f32>(1.0), false, 1e6);
+                var state = RayState(vec3<f32>(1.0), false, 1e6, false);
                 let reach = rt_ray_block_entry(origin, dir, rl.position) - 0.01;
                 if (reach > 0.0) {
                     let _hit = trace_step(origin, dir, reach, RAY_SOLID | RAY_TRANSLUCENT, &state);

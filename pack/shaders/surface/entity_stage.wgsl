@@ -121,7 +121,7 @@ fn entity(input: EntityInput) -> Surface {
         if (NoL > 1e-3 || mat.sss_amount > 1e-3) {
             var sh_near = vec3<f32>(0.0);
             var sss_d_near = 0.0;
-            if (shadows && frame.has_shadow == 1u) {
+            if (shadows && (frame.has_shadow == 1u || (rt_is_active() && opt_rt_shadows_mode() != RT_SHADOW_OFF))) {
                 sh_near = get_filtered_shadows(
                     scene_pos,
                     normal,
