@@ -137,8 +137,8 @@ fn trace_specular_ray(
         var rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
         if (mip_level > 0.5) {
             let l_rt = dot(rt_col, LUMINANCE_REC2020);
-            if (l_rt > 8.0) {
-                rt_col *= (8.0 + log2(1.0 + l_rt - 8.0)) / l_rt;
+            if (l_rt > 2.0) {
+                rt_col *= (2.0 + log2(1.0 + l_rt - 2.0)) / l_rt;
             }
         }
 
@@ -200,6 +200,12 @@ fn trace_specular_ray(
             )).xyz,
             ray_dir
         );
+        if (mip_level > 0.5) {
+            let l_ssr = dot(refl_working, LUMINANCE_REC2020);
+            if (l_ssr > 2.0) {
+                refl_working *= (2.0 + log2(1.0 + l_ssr - 2.0)) / l_ssr;
+            }
+        }
 
         return mix(sky_refl, refl_working, border_att);
     }
@@ -272,11 +278,14 @@ fn get_specular_reflections_post(
     var ray_dither = dither;
     var reflection = vec3<f32>(0.0);
 
-    // Unified single-call loop ensures only ONE written trace_layers call on Vulkan
+    // Unified single-call loop ensures only ONE written trace_layers call on Vulkan.
+    // Narrow the stochastic VNDF cone to match the prefiltered mip pyramid (prevents salt-and-pepper sand
+    // on un-denoised 2-4 spp rough RT/SSR hits while keeping crisp mirrors for roughness <= 0.05).
+    let sample_roughness = roughness * 0.35;
     for (var i: i32 = 0; i < sample_count; i = i + 1) {
         var ray_dir = reflect(world_dir, normal);
         if (rough_pass) {
-            let micro_n = tbn * sample_ggx_vndf(tangent_view, vec2<f32>(roughness), ray_seed);
+            let micro_n = tbn * sample_ggx_vndf(tangent_view, vec2<f32>(sample_roughness), ray_seed);
             ray_seed = r2_next(ray_seed);
             ray_dir = reflect(world_dir, micro_n);
         }
@@ -300,7 +309,7 @@ fn get_specular_reflections_post(
         ray_dither = r1_next(ray_dither);
         let brdf_weight = select(
             1.0,
-            2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS),
+            min(2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS), 1.5),
             rough_pass
         );
         reflection += radiance * fresnel * brdf_weight;

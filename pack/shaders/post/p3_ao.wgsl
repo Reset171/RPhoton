@@ -9,6 +9,63 @@ const SSAO_STEPS: i32 = 12;
 const SSAO_RADIUS: f32 = 2.0;
 const SSAO_MAX_RADIUS_SCREEN: f32 = 0.05;
 
+// Shared memory for zero-extra-VRAM 3x3 edge-aware pre-filter of fresh RT GI/AO inside each 8x8 workgroup.
+var<workgroup> wg_ao_gi: array<vec4<f32>, 64>;
+var<workgroup> wg_ao_zn: array<vec4<f32>, 64>;
+
+fn rt_gi_soft_clamp(rgb: vec3<f32>, knee: f32) -> vec3<f32> {
+    let lum = dot(rgb, LUMINANCE_REC2020);
+    if (lum > knee) {
+        return rgb * ((knee + log2(1.0 + lum - knee)) / lum);
+    }
+    return rgb;
+}
+
+// Rotating edge-aware À-Trous filter directly over ao_history_previous + ao_meta_previous.
+// Stride cycles 1 -> 2 -> 4 half-res texels across consecutive frames (SVGF temporal feedback).
+fn filter_rt_gi_history_atrous(
+    prev_uv: vec2<f32>,
+    half_dims: vec2<i32>,
+    half_dims_f: vec2<f32>,
+    ref_lin_z: f32,
+    ref_normal: vec3<f32>,
+    cur_uv: vec2<f32>,
+    frame_idx: u32
+) -> vec4<f32> {
+    let max_t = half_dims - vec2<i32>(1);
+    let center_t = clamp(vec2<i32>(prev_uv * half_dims_f), vec2<i32>(0), max_t);
+    let stride = 1 << (frame_idx % 3u);
+    let use_cur_normal = length(prev_uv - cur_uv) < 0.025;
+    let z_scale = max(ref_lin_z * 0.08, 0.2);
+
+    var acc = vec4<f32>(0.0);
+    var w_sum = 0.0;
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+            let off = vec2<i32>(dx, dy) * stride;
+            let tt = clamp(center_t + off, vec2<i32>(0), max_t);
+            let m = unpack_ao_meta(textureLoad(ao_meta_previous, tt, 0).x);
+            if (m.x <= 0.0 || m.y <= 0.0) {
+                continue;
+            }
+            let kw = select(1.0, 0.65, dx != 0 || dy != 0) * select(1.0, 0.7, dx != 0 && dy != 0);
+            let zw = exp2(-4.0 * abs(m.x - ref_lin_z) / z_scale);
+            var nw = 1.0;
+            if (use_cur_normal && (dx != 0 || dy != 0)) {
+                let n_nbr = decode_opaque_surface_normal(tt * 2, half_dims * 2);
+                nw = pow4(clamp01(dot(n_nbr, ref_normal)));
+            }
+            let w = kw * zw * nw;
+            acc += max(textureLoad(ao_history_previous, tt, 0), vec4<f32>(0.0)) * w;
+            w_sum += w;
+        }
+    }
+    if (w_sum <= 1e-4) {
+        return max(textureSampleLevel(ao_history_previous, linear_sampler, prev_uv, 0.0), vec4<f32>(0.0));
+    }
+    return acc * rcp(w_sum);
+}
+
 fn integrate_arc(h: vec2<f32>, n: f32, cos_n: f32) -> f32 {
     let tmp = vec2<f32>(cos_n) + 2.0 * h * sin(n) - cos(2.0 * h - vec2<f32>(n));
     return 0.25 * (tmp.x + tmp.y);
@@ -222,15 +279,9 @@ fn compute_ssao(
 }
 
 fn compute(input: ComputeInput) {
-    if (!input.in_bounds) {
-        return;
-    }
-
     let half_dims = vec2<i32>(textureDimensions(ao_history));
     let half_texel = vec2<i32>(input.cell.xy);
-    if (half_texel.x >= half_dims.x || half_texel.y >= half_dims.y) {
-        return;
-    }
+    let in_valid = input.in_bounds && half_texel.x < half_dims.x && half_texel.y < half_dims.y;
 
     let full_dims = vec2<i32>(textureDimensions(opaque_depth));
     let full_dims_f = vec2<f32>(full_dims);
@@ -239,96 +290,150 @@ fn compute(input: ComputeInput) {
 
     let view_texel = clamp(half_texel * 2, vec2<i32>(0), full_dims - vec2<i32>(1));
     let uv = (vec2<f32>(half_texel) + vec2<f32>(0.5)) / half_dims_f;
-    let depth = textureLoad(opaque_depth, view_texel, 0);
+    var depth = 0.0;
+    if (in_valid) {
+        depth = textureLoad(opaque_depth, view_texel, 0);
+    }
 
-    if (depth <= 0.0) {
-        let is_rt_gi_full = rt_is_active() && opt_rt_gi_mode() == RT_GI_FULL;
+    let has_geo = in_valid && depth > 0.0;
+    let rt_gi = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
+    let is_rt_gi_full = rt_gi == RT_GI_FULL;
+
+    var lin_z = 0.0;
+    var view_pos = vec3<f32>(0.0);
+    var scene_pos = vec3<f32>(0.0);
+    var world_normal = vec3<f32>(0.0, 1.0, 0.0);
+    var view_normal = vec3<f32>(0.0, 1.0, 0.0);
+    var ao_val = vec2<f32>(1.0, 0.0);
+    var bent_view = vec3<f32>(0.0, 1.0, 0.0);
+    var gi_rgb = vec3<f32>(0.0);
+
+    if (has_geo) {
+        let screen_pos = vec3<f32>(uv, depth);
+        view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth, frame.jitter, true);
+        scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
+        lin_z = max0(-view_pos.z);
+
+        world_normal = decode_opaque_surface_normal(view_texel, full_dims);
+        view_normal = normalize_safe3((frame.view * vec4<f32>(world_normal, 0.0)).xyz);
+        bent_view = view_normal;
+
+        let n0 = textureLoad(noise, half_texel & vec2<i32>(511), 0).b;
+        let n1 = textureLoad(noise, (half_texel + vec2<i32>(173, 311)) & vec2<i32>(511), 0).b;
+        let dither = r2_seed(i32(frame.frame_index), vec2<f32>(n0, n1));
+        let ao_mode = opt_shader_ao();
+
+        if (rt_gi != RT_GI_OFF) {
+            const RT_AO_RADIUS: f32 = 3.5;
+            let samples = clamp(rt_gi_samples, 1, 8);
+            let reach = select(RT_AO_RADIUS, min(max(frame.ray_distance * 0.45, 24.0), 48.0), is_rt_gi_full);
+            let layers = rt_layer_mask(true, false);
+            let origin = rt_ray_origin(scene_pos, world_normal);
+            var ray_u = r2_seed(i32(frame.frame_index) * samples, vec2<f32>(n0, n1));
+            var ao_acc = 0.0;
+            var bent_world = vec3<f32>(0.0);
+            let use_col_lights = opt_rt_block_lights();
+
+            for (var i: i32 = 0; i < samples; i = i + 1) {
+                let ray_dir = rt_sample_cosine_hemisphere(world_normal, ray_u);
+                ray_u = r2_next(ray_u);
+                let hit = trace_layers(origin, ray_dir, reach, layers);
+                if (hit.distance < 0.0) {
+                    ao_acc += 1.0;
+                    bent_world += ray_dir;
+                } else {
+                    let occ = smoothstep(0.0, RT_AO_RADIUS, hit.distance);
+                    ao_acc += occ;
+                    bent_world += ray_dir * occ;
+                    if (is_rt_gi_full) {
+                        var direct_vis = 0.0;
+                        if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
+                            direct_vis = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
+                        }
+                        let bounce = rt_gi_soft_clamp(
+                            rt_eval_hit_radiance(hit, direct_vis, use_col_lights),
+                            1.5
+                        );
+                        gi_rgb += bounce;
+                    }
+                }
+            }
+            let inv_samples = rcp(f32(samples));
+            ao_val = vec2<f32>(clamp01(ao_acc * inv_samples), 0.0);
+            gi_rgb = max0_3(gi_rgb * inv_samples);
+            if (!is_rt_gi_full) {
+                let bent_norm = normalize_safe3(bent_world);
+                if (dot(bent_norm, world_normal) > EPS) {
+                    let cur_view_mat = mat3x3<f32>(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
+                    bent_view = normalize_safe3(cur_view_mat * bent_norm);
+                }
+            }
+        } else if (ao_mode == AO_MODE_SSAO) {
+            ao_val = vec2<f32>(compute_ssao(screen_pos, view_pos, view_normal, dither, full_dims, full_dims_f), 0.0);
+        } else if (ao_mode == AO_MODE_GTAO) {
+            ao_val = compute_gtao(
+                screen_pos, view_pos, view_normal, dither,
+                full_dims, full_dims_f, px_size, &bent_view
+            );
+        }
+
+        if (dot(bent_view, view_normal) < EPS) {
+            bent_view = view_normal;
+        }
+    }
+
+    // All 64 invocations in the 8x8 workgroup reach workgroupBarrier() uniformly.
+    wg_ao_gi[input.local] = select(vec4<f32>(0.0), vec4<f32>(gi_rgb, ao_val.x), has_geo);
+    wg_ao_zn[input.local] = select(vec4<f32>(0.0), vec4<f32>(lin_z, world_normal), has_geo);
+    workgroupBarrier();
+
+    if (!in_valid) {
+        return;
+    }
+
+    if (!has_geo) {
         let sky_clear = select(vec4<f32>(1.0, 0.0, 0.5, 0.5), vec4<f32>(0.0, 0.0, 0.0, 1.0), is_rt_gi_full);
         textureStore(ao_history, half_texel, sky_clear);
         textureStore(ao_meta, half_texel, vec4<u32>(pack_ao_meta(0.0, 0.0), 0u, 0u, 0u));
         return;
     }
 
-    let screen_pos = vec3<f32>(uv, depth);
-    let view_pos = screen_to_view_pos_mat(frame.projection_inverse, uv, depth, frame.jitter, true);
-    let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
-    let lin_z = max0(-view_pos.z);
-
-    let world_normal = decode_opaque_surface_normal(view_texel, full_dims);
-    let view_normal = normalize_safe3((frame.view * vec4<f32>(world_normal, 0.0)).xyz);
-
-    let n0 = textureLoad(noise, half_texel & vec2<i32>(511), 0).b;
-    let n1 = textureLoad(noise, (half_texel + vec2<i32>(249)) & vec2<i32>(511), 0).b;
-    let dither = r2_seed(i32(frame.frame_index), vec2<f32>(n0, n1));
-
-    var ao_val = vec2<f32>(1.0, 0.0);
-    var bent_view = view_normal;
-    var gi_rgb = vec3<f32>(0.0);
-    let ao_mode = opt_shader_ao();
-    let rt_gi = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
-    let is_rt_gi_full = rt_gi == RT_GI_FULL;
-
-    if (rt_gi != RT_GI_OFF) {
-        const RT_AO_RADIUS: f32 = 3.5;
-        let samples = clamp(rt_gi_samples, 1, 8);
-        let reach = select(RT_AO_RADIUS, min(max(frame.ray_distance * 0.45, 24.0), 48.0), is_rt_gi_full);
-        let layers = rt_layer_mask(true, false);
-        let origin = rt_ray_origin(scene_pos, world_normal);
-        var ray_u = r2_seed(i32(frame.frame_index) * samples, vec2<f32>(n0, n1));
-        var ao_acc = 0.0;
-        var bent_world = vec3<f32>(0.0);
-        let use_col_lights = opt_rt_block_lights();
-
-        for (var i: i32 = 0; i < samples; i = i + 1) {
-            let ray_dir = rt_sample_cosine_hemisphere(world_normal, ray_u);
-            ray_u = r2_next(ray_u);
-            let hit = trace_layers(origin, ray_dir, reach, layers);
-            if (hit.distance < 0.0) {
-                ao_acc += 1.0;
-                bent_world += ray_dir;
-            } else {
-                let occ = smoothstep(0.0, RT_AO_RADIUS, hit.distance);
-                ao_acc += occ;
-                bent_world += ray_dir * occ;
-                if (is_rt_gi_full) {
-                    var direct_vis = 0.0;
-                    if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
-                        direct_vis = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
-                    }
-                    var bounce = rt_eval_hit_radiance(hit, direct_vis, use_col_lights);
-                    let lum = dot(bounce, LUMINANCE_REC2020);
-                    if (lum > 4.0) {
-                        bounce *= (4.0 + log2(1.0 + lum - 4.0)) / lum;
-                    }
-                    gi_rgb += bounce;
+    // 3x3 edge-aware spatial pre-filter on fresh raw RT GI samples before temporal accumulation
+    if (is_rt_gi_full) {
+        let lx = i32(input.local & 7u);
+        let ly = i32(input.local >> 3u);
+        let z_scale = max(lin_z * 0.08, 0.2);
+        var filt = vec4<f32>(0.0);
+        var w_sum = 0.0;
+        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+                let nx = lx + dx;
+                let ny = ly + dy;
+                if (nx < 0 || nx > 7 || ny < 0 || ny > 7) {
+                    continue;
                 }
+                let idx = u32(ny * 8 + nx);
+                let zn = wg_ao_zn[idx];
+                if (zn.x <= 0.0) {
+                    continue;
+                }
+                let kw = select(1.0, 0.65, dx != 0 || dy != 0) * select(1.0, 0.7, dx != 0 && dy != 0);
+                let zw = exp2(-4.0 * abs(zn.x - lin_z) / z_scale);
+                let nw = pow4(clamp01(dot(zn.yzw, world_normal)));
+                let w = kw * zw * nw;
+                filt += wg_ao_gi[idx] * w;
+                w_sum += w;
             }
         }
-        let inv_samples = rcp(f32(samples));
-        ao_val = vec2<f32>(clamp01(ao_acc * inv_samples), 0.0);
-        gi_rgb = max0_3(gi_rgb * inv_samples);
-        if (!is_rt_gi_full) {
-            let bent_norm = normalize_safe3(bent_world);
-            if (dot(bent_norm, world_normal) > EPS) {
-                let cur_view_mat = mat3x3<f32>(frame.view[0].xyz, frame.view[1].xyz, frame.view[2].xyz);
-                bent_view = normalize_safe3(cur_view_mat * bent_norm);
-            }
+        if (w_sum > 1e-4) {
+            filt *= rcp(w_sum);
+            gi_rgb = filt.rgb;
+            ao_val.x = clamp01(filt.a);
         }
-    } else if (ao_mode == AO_MODE_SSAO) {
-        ao_val = vec2<f32>(compute_ssao(screen_pos, view_pos, view_normal, dither, full_dims, full_dims_f), 0.0);
-    } else if (ao_mode == AO_MODE_GTAO) {
-        ao_val = compute_gtao(
-            screen_pos, view_pos, view_normal, dither,
-            full_dims, full_dims_f, px_size, &bent_view
-        );
     }
 
-    if (dot(bent_view, view_normal) < EPS) {
-        bent_view = view_normal;
-    }
-
-    // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245 + RT GI history mode)
-    let max_accum = select(10.0, 14.0, is_rt_gi_full);
+    // Temporal accumulation (1:1 with Photon d3_ao.fsh:179-245 + SVGF À-Trous feedback for RT GI)
+    let max_accum = select(10.0, 15.5, is_rt_gi_full);
     const DEPTH_REJ_STRENGTH: f32 = 16.0;
     const OFFCENTER_REJ_STRENGTH: f32 = 0.25;
 
@@ -344,10 +449,17 @@ fn compute(input: ComputeInput) {
     if (frame.reset_reasons == 0u
         && all(prev_screen.xy >= vec2<f32>(0.0))
         && all(prev_screen.xy <= vec2<f32>(1.0))) {
-        let history = max(
-            catmull_rom_filter_fast_tex(ao_history_previous, linear_sampler, prev_screen.xy, 0.65),
-            vec4<f32>(0.0)
-        );
+        var history: vec4<f32>;
+        if (is_rt_gi_full) {
+            history = filter_rt_gi_history_atrous(
+                prev_screen.xy, half_dims, half_dims_f, lin_z, world_normal, uv, frame.frame_index
+            );
+        } else {
+            history = max(
+                catmull_rom_filter_fast_tex(ao_history_previous, linear_sampler, prev_screen.xy, 0.65),
+                vec4<f32>(0.0)
+            );
+        }
         let prev_t = clamp(vec2<i32>(prev_screen.xy * half_dims_f), vec2<i32>(0), half_dims - vec2<i32>(1));
         let ao_m = unpack_ao_meta(textureLoad(ao_meta_previous, prev_t, 0).x);
         let hist_lin_z = ao_m.x;
@@ -363,9 +475,10 @@ fn compute(input: ComputeInput) {
                               + (1.0 - OFFCENTER_REJ_STRENGTH);
 
             pixel_age *= depth_weight * offcenter_rej;
-            let history_weight = pixel_age / (pixel_age + 1.0);
+            var history_weight = pixel_age / (pixel_age + 1.0);
 
             if (is_rt_gi_full) {
+                history_weight = max(history_weight, 0.94 * depth_weight * smoothstep(2.0, 12.0, pixel_age));
                 ao_val.x = mix(ao_val.x, clamp01(history.a), history_weight);
                 gi_rgb = mix(gi_rgb, max0_3(history.rgb), history_weight);
             } else {
