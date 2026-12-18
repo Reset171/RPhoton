@@ -20,7 +20,10 @@ fn compute(input: ComputeInput) {
         } else if (y == 1u) {
             var amb = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
             if (frame.dimension != -1 && frame.dimension != 1) {
-                amb = compute_overworld_sky_color();
+                let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
+                let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
+                let aurora_lit = mix(aurora_bot_amt.rgb, aurora_top, 0.25) * aurora_bot_amt.w;
+                amb = compute_overworld_sky_color() + AURORA_CLOUD_LIGHTING * aurora_lit;
             }
             textureStore(sky_map, texel, vec4<f32>(max0_3(amb), 1.0));
         } else {

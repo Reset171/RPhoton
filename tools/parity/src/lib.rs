@@ -346,6 +346,8 @@ mod probes_shared;
 mod probes_sky;
 #[cfg(test)]
 mod probes_clouds;
+#[cfg(test)]
+mod probes_lighting;
 
 #[cfg(test)]
 mod tests {

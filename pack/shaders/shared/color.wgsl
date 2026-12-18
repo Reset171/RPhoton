@@ -38,6 +38,14 @@ const REC2020_TO_XYZ: mat3x3<f32> = mat3x3<f32>(
 const REC709_TO_REC2020: mat3x3<f32> = REC709_TO_XYZ * XYZ_TO_REC2020;
 const REC2020_TO_REC709: mat3x3<f32> = REC2020_TO_XYZ * XYZ_TO_REC709;
 
+const XYZ_TO_AP1: mat3x3<f32> = mat3x3<f32>(
+     1.6410233797, -0.3248032942, -0.2364246952,
+    -0.6636628587,  1.6153315917,  0.0167563477,
+     0.0117218943, -0.0082844420,  0.9883948585
+);
+
+const REC2020_TO_AP1_UNLIT: mat3x3<f32> = REC2020_TO_XYZ * XYZ_TO_AP1;
+
 // Convert Horizon API 0.2 linear BT.709 into Photon working linear Rec. 2020
 fn rec709_to_working(c: vec3<f32>) -> vec3<f32> {
     return c * REC709_TO_REC2020;

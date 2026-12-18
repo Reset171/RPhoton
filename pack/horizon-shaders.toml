@@ -46,17 +46,55 @@ reads = ["frame_state_buf", "scattering_buf", "sky_map", "clouds_history_previou
 
 [material]
 file = "shaders/surface/material_stage.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
+  "shaders/sky/celestials.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+  "shaders/fog/simple_fog.wgsl",
+  "shaders/surface/material_pbr.wgsl",
+  "shaders/lighting/bsdf.wgsl",
+  "shaders/lighting/shadows.wgsl",
+  "shaders/lighting/diffuse.wgsl",
+]
 coverage = "engine"
-reads = ["frame_state_buf", "scattering_buf"]
+reads = [
+  "frame_state_buf",
+  "scattering_buf",
+  "sky_map",
+  "sky_sh_buf",
+  "cloud_shadow_map",
+  "ao_history_previous",
+  "ao_meta_previous",
+]
 
 [vertex]
 file = "shaders/surface/vertex_stage.wgsl"
 
 [entity]
 file = "shaders/surface/entity_stage.wgsl"
+files = [
+  "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
+  "shaders/sky/celestials.wgsl",
+  "shaders/sky/clouds_common.wgsl",
+  "shaders/fog/simple_fog.wgsl",
+  "shaders/surface/material_pbr.wgsl",
+  "shaders/lighting/bsdf.wgsl",
+  "shaders/lighting/shadows.wgsl",
+  "shaders/lighting/diffuse.wgsl",
+]
 coverage = "engine"
 surface = true
-reads = ["frame_state_buf"]
+reads = [
+  "frame_state_buf",
+  "scattering_buf",
+  "sky_map",
+  "sky_sh_buf",
+  "cloud_shadow_map",
+  "ao_history_previous",
+  "ao_meta_previous",
+]
 
 [weather]
 file = "shaders/fog/weather_stage.wgsl"
@@ -177,6 +215,18 @@ format = "rgba16float"
 scale = 0.5
 keep = "view"
 
+[[resource]]
+name = "ao_history"
+format = "rgba16float"
+scale = 0.5
+keep = "view"
+
+[[resource]]
+name = "ao_meta"
+format = "r32uint"
+scale = 0.5
+keep = "view"
+
 # ---------------------
 #   Before-World Passes
 # ---------------------
@@ -270,13 +320,26 @@ reads = ["frame_state_buf", "clouds_raw", "clouds_raw_data", "clouds_history_pre
 writes = ["clouds_history", "clouds_data"]
 
 [[post]]
+name = "Half-res ambient occlusion"
+compute = true
+file = "shaders/post/p3_ao.wgsl"
+dispatch = "pixels"
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf", "ao_history_previous", "ao_meta_previous"]
+writes = ["ao_history", "ao_meta"]
+
+[[post]]
 name = "Debug & composite"
 file = "shaders/post/post_stub.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
+  "shaders/sky/projection.wgsl",
   "shaders/sky/celestials.wgsl",
+  "shaders/fog/simple_fog.wgsl",
+  "shaders/lighting/bsdf.wgsl",
+  "shaders/lighting/reflections.wgsl",
 ]
-reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data"]
+reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data", "ao_history"]
 
 # ---------------
 #   Sprite Tags

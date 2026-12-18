@@ -122,5 +122,18 @@ fn compute(input: ComputeInput) {
         frame_state_buf[FS_CLOUDS_3] = vec4<f32>(cp.l1_coverage, cp.l1_cumulus_stratus_blend, cp.crepuscular_rays_amount);
         frame_state_buf[FS_CLOUDS_4] = vec4<f32>(cp.cirrus_amount, cp.cirrocumulus_amount, cp.noctilucent_amount, 0.0);
         frame_state_buf[FS_TIME_FLAGS] = vec4<f32>(daylight_cycle_on, world_age_jumped, 0.0, 0.0);
+
+        if (prev_valid && frame.delta_time > 0.0 && frame.reset_reasons == 0u) {
+            frame_state_buf[FS_PREV_VIEW_0] = frame_state_buf[FS_CUR_VIEW_0];
+            frame_state_buf[FS_PREV_VIEW_1] = frame_state_buf[FS_CUR_VIEW_1];
+            frame_state_buf[FS_PREV_VIEW_2] = frame_state_buf[FS_CUR_VIEW_2];
+        } else {
+            frame_state_buf[FS_PREV_VIEW_0] = vec4<f32>(frame.view[0].xyz, 0.0);
+            frame_state_buf[FS_PREV_VIEW_1] = vec4<f32>(frame.view[1].xyz, 0.0);
+            frame_state_buf[FS_PREV_VIEW_2] = vec4<f32>(frame.view[2].xyz, 0.0);
+        }
+        frame_state_buf[FS_CUR_VIEW_0] = vec4<f32>(frame.view[0].xyz, 0.0);
+        frame_state_buf[FS_CUR_VIEW_1] = vec4<f32>(frame.view[1].xyz, 0.0);
+        frame_state_buf[FS_CUR_VIEW_2] = vec4<f32>(frame.view[2].xyz, 0.0);
     }
 }

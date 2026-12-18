@@ -39,6 +39,12 @@ const FS_CLOUDS_2: u32 = 17u;
 const FS_CLOUDS_3: u32 = 18u;
 const FS_CLOUDS_4: u32 = 19u;
 const FS_TIME_FLAGS: u32 = 20u; // (daylight_cycle_on, world_age_jumped, 0, 0)
+const FS_PREV_VIEW_0: u32 = 21u; // Previous frame's frame.view[0].xyz
+const FS_PREV_VIEW_1: u32 = 22u; // Previous frame's frame.view[1].xyz
+const FS_PREV_VIEW_2: u32 = 23u; // Previous frame's frame.view[2].xyz
+const FS_CUR_VIEW_0: u32 = 24u;  // Current frame's frame.view[0].xyz
+const FS_CUR_VIEW_1: u32 = 25u;  // Current frame's frame.view[1].xyz
+const FS_CUR_VIEW_2: u32 = 26u;  // Current frame's frame.view[2].xyz
 
 // --- Octahedral unit vector encoding (exact match to Photon encoding.glsl) ---
 
@@ -145,6 +151,105 @@ fn screen_to_view_pos_mat(
     let clip = vec4<f32>(ndc_xy, depth, 1.0);
     let view_h = proj_inv * clip;
     return view_h.xyz / view_h.w;
+}
+
+// Project view-space position to top-left UV (0..1) + reversed-Z depth (1 near, 0 far)
+fn view_to_screen_pos_mat(
+    proj: mat4x4<f32>,
+    view_pos: vec3<f32>,
+    jitter: vec2<f32>,
+    apply_jitter: bool
+) -> vec3<f32> {
+    let clip = proj * vec4<f32>(view_pos, 1.0);
+    var ndc = clip.xyz / clip.w;
+    if (apply_jitter) {
+        ndc = vec3<f32>(ndc.xy + jitter, ndc.z);
+    }
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    return vec3<f32>(uv, ndc.z);
+}
+
+// Convert reversed-Z depth (1 near, 0 far) to positive view-space linear distance (-view_pos.z)
+fn linearize_depth_proj(proj_inv: mat4x4<f32>, depth: f32) -> f32 {
+    if (depth <= 0.0) {
+        return 1e6;
+    }
+    let z_h = proj_inv[2].z * depth + proj_inv[3].z;
+    let w_h = proj_inv[2].w * depth + proj_inv[3].w;
+    return max0(-z_h / max(abs(w_h), EPS));
+}
+
+// Float-safe 23-bit surface metadata packing for set_surface(normal, smoothness, data).
+// Uses IEEE-754 normal exponent 0x7f ([1.0, 2.0)) so all 23 payload bits survive bitcast untouched.
+// Layout:
+//   bits  0..3  (4b): skylight   (0..15)
+//   bits  4..7  (4b): blocklight (0..15)
+//   bits  8..11 (4b): ssr_weight (0..15)
+//   bit  12     (1b): is_metal   (0/1)
+//   bits 13..22 (10b): dielectric f0.x (0..1023) OR metal sqrt(f0) RGB (3-4-3 bits)
+struct SurfaceMeta {
+    light_levels: vec2<f32>,
+    ssr_multiplier: f32,
+    is_metal: bool,
+    f0: vec3<f32>,
+};
+
+fn pack_surface_data(
+    light_levels: vec2<f32>,
+    ssr_multiplier: f32,
+    is_metal: bool,
+    f0: vec3<f32>
+) -> f32 {
+    let sky_q = clamp(u32(round(clamp01(light_levels.y) * 15.0)), 0u, 15u);
+    let blk_q = clamp(u32(round(clamp01(light_levels.x) * 15.0)), 0u, 15u);
+    let ssr_q = clamp(u32(round(clamp01(ssr_multiplier) * 15.0)), 0u, 15u);
+    let met_b = select(0u, 1u, is_metal);
+    var f0_q: u32 = 0u;
+    if (is_metal) {
+        let s = sqrt(clamp01_3(f0));
+        let rq = clamp(u32(round(s.r * 7.0)), 0u, 7u);
+        let gq = clamp(u32(round(s.g * 15.0)), 0u, 15u);
+        let bq = clamp(u32(round(s.b * 7.0)), 0u, 7u);
+        f0_q = rq | (gq << 3u) | (bq << 7u);
+    } else {
+        f0_q = clamp(u32(round(clamp01(f0.x) * 1023.0)), 0u, 1023u);
+    }
+    let payload = sky_q | (blk_q << 4u) | (ssr_q << 8u) | (met_b << 12u) | (f0_q << 13u);
+    return bitcast<f32>(0x3f800000u | (payload & 0x007fffffu));
+}
+
+fn unpack_surface_data(data: f32) -> SurfaceMeta {
+    let bits = bitcast<u32>(data);
+    let payload = bits & 0x007fffffu;
+    let sky_l = f32(payload & 15u) / 15.0;
+    let blk_l = f32((payload >> 4u) & 15u) / 15.0;
+    let ssr_w = f32((payload >> 8u) & 15u) / 15.0;
+    let is_met = ((payload >> 12u) & 1u) != 0u;
+    let f0_q = (payload >> 13u) & 1023u;
+    var f0_v = vec3<f32>(0.02);
+    if (is_met) {
+        let sr = f32(f0_q & 7u) / 7.0;
+        let sg = f32((f0_q >> 3u) & 15u) / 15.0;
+        let sb = f32((f0_q >> 7u) & 7u) / 7.0;
+        f0_v = vec3<f32>(sr * sr, sg * sg, sb * sb);
+    } else {
+        f0_v = vec3<f32>(f32(f0_q) / 1023.0);
+    }
+    return SurfaceMeta(vec2<f32>(blk_l, sky_l), ssr_w, is_met, f0_v);
+}
+
+// Capability-free 24+8 bit packing for ao_meta (r32uint): 24-bit lin_z (1/256 block precision
+// up to 65535 blocks) + 8-bit pixel_age (1/16 frame precision up to 15.9375 frames).
+fn pack_ao_meta(lin_z: f32, pixel_age: f32) -> u32 {
+    let z_q = clamp(u32(round(clamp(lin_z, 0.0, 65535.0) * 256.0)), 0u, 0x00ffffffu);
+    let age_q = clamp(u32(round(clamp(pixel_age, 0.0, 15.9375) * 16.0)), 0u, 255u);
+    return z_q | (age_q << 24u);
+}
+
+fn unpack_ao_meta(packed: u32) -> vec2<f32> {
+    let lin_z = f32(packed & 0x00ffffffu) * (1.0 / 256.0);
+    let age = f32((packed >> 24u) & 255u) * (1.0 / 16.0);
+    return vec2<f32>(lin_z, age);
 }
 
 // Project camera-relative world position into previous frame's top-left UV + reversed depth

@@ -61,8 +61,7 @@ fn sky(input: SkyInput) -> vec4<f32> {
             var sky_col = textureSampleLevel(sky_map, galaxy_top_sampler, sm_uv, 0.0).rgb;
             let biome_cave = frame_state_buf[FS_BIOME_W1].z;
             let underground_fade = biome_cave * smoothstep(-0.1, 0.1, 0.4 - ray_dir.y);
-            sky_col = mix(sky_col, vec3<f32>(0.0), underground_fade);
-            col_working = purkinje_shift(sky_col, vec2<f32>(0.0, 1.0), frame.sun_direction.y, frame.eye_light_smooth.y, true);
+            col_working = mix(sky_col, vec3<f32>(0.0), underground_fade);
         }
     }
 

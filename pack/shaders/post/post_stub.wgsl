@@ -1,5 +1,9 @@
-// RPhoton [[post]] pass (Step 5: Overworld sky + current-frame clouds composite,
-// Nether/End sky composite, Photon exposure & vignette, and debug_view inspectors).
+// RPhoton [[post]] composite pass (Step 6):
+// - Debug inspectors (Scattering LUT, Sky Map, AO, Surface Normal, Weather, Clouds, Cloud Shadows)
+// - Sky pixels: Overworld current-frame clouds + common fog + Purkinje shift; Nether/End sky
+// - Terrain & entity pixels: SSR & sky_map reflections (scaled by border & common fog),
+//   Overworld clouds & rainbows in front of terrain, Purkinje shift
+// - Exposure & vignette
 
 fn compute_vignette(uv: vec2<f32>, biome_cave: f32) -> f32 {
     const VIGNETTE_SIZE: f32 = 16.0;
@@ -18,7 +22,6 @@ fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_dist: ptr<function, f32>)
     *apparent_dist = min(min(gathered_d.x, gathered_d.y), min(gathered_d.z, gathered_d.w));
 
     var res = textureSampleLevel(clouds_history, linear_sampler, uv, 0.0);
-    // Soften newly disoccluded pixels (emulates mip-level softening in Photon sampling.glsl:10)
     if (pixel_age < 6.0) {
         let px = vec2<f32>(1.0) / vec2<f32>(textureDimensions(clouds_history, 0));
         let spread = 1.5 * dampen(max0(1.0 - 0.1 * pixel_age));
@@ -29,7 +32,7 @@ fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_dist: ptr<function, f32>)
         res = (s0 + s1 + s2 + s3) * 0.25;
     }
 
-    let blind_fade = clamp01(1.0 - frame.blindness - frame.darkness_factor);
+    let blind_fade = clamp01(1.0 - frame.blindness - frame.darkness);
     return vec4<f32>(max0_3(res.rgb) * blind_fade, clamp01(res.a));
 }
 
@@ -37,13 +40,16 @@ fn post(input: PostInput) -> vec4<f32> {
     if (debug_view == DEBUG_SCATTERING_LUT) {
         let sx = clamp(u32(input.uv.x * 32.0), 0u, 31u);
         let sy = clamp(u32(input.uv.y * 64.0), 0u, 63u);
-        let sz = 16u;
-        let val = scattering_buf[scattering_lut_index(sx, sy, sz)].rgb;
+        let val = scattering_buf[scattering_lut_index(sx, sy, 16u)].rgb;
         return vec4<f32>(max0_3(working_to_rec709(val)), 1.0);
     }
     if (debug_view == DEBUG_SKY_MAP) {
         let val = textureSampleLevel(sky_map, linear_sampler, input.uv, 0.0).rgb;
         return vec4<f32>(max0_3(working_to_rec709(val)), 1.0);
+    }
+    if (debug_view == DEBUG_AO) {
+        let ao_val = textureSampleLevel(ao_history, linear_sampler, input.uv, 0.0).x;
+        return vec4<f32>(vec3<f32>(clamp01(ao_val)), 1.0);
     }
     if (debug_view == DEBUG_SURFACE_NORMAL) {
         let surf = surface_at(vec2<i32>(input.pixel));
@@ -65,15 +71,17 @@ fn post(input: PostInput) -> vec4<f32> {
         return vec4<f32>(clamp01_3(cs), 1.0);
     }
 
-    var scene_lin709 = max0_3(input.color.rgb);
+    let biome_cave = frame_state_buf[FS_BIOME_W1].z;
+    let nether_amb = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
+    var color_working = rec709_to_working(max0_3(input.color.rgb));
 
-    // Unobstructed sky pixels: composite current-frame clouds (Overworld) or Nether/End sky
-    if (input.depth == 0.0) {
+    if (input.depth <= 0.0) {
+        // Sky pixels
         if (frame.dimension == -1) {
-            scene_lin709 = max0_3(working_to_rec709(render_nether_sky()));
+            color_working = render_nether_sky();
         } else if (frame.dimension == 1) {
             let ray_dir = horizon_view_direction(input.uv);
-            scene_lin709 = max0_3(working_to_rec709(render_end_sky(ray_dir, true)));
+            color_working = render_end_sky(ray_dir, true);
         } else {
             let ray_dir = horizon_view_direction(input.uv);
             let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
@@ -91,7 +99,7 @@ fn post(input: PostInput) -> vec4<f32> {
             );
             var app_dist = 1e6;
             let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist);
-            let sky_working = render_overworld_sky_composed(
+            color_working = render_overworld_sky_composed(
                 ray_dir,
                 atmosphere,
                 clouds_and_aurora,
@@ -99,16 +107,119 @@ fn post(input: PostInput) -> vec4<f32> {
                 true,
                 true
             );
-            scene_lin709 = max0_3(working_to_rec709(sky_working));
         }
+
+        let cf_sky = eval_common_fog(
+            frame.far,
+            true,
+            frame.eye_in,
+            frame.blindness,
+            frame.darkness,
+            biome_cave,
+            frame.dimension,
+            nether_amb
+        );
+        color_working = mix(cf_sky.rgb, color_working, cf_sky.a);
+        color_working = purkinje_shift(
+            color_working,
+            vec2<f32>(0.0, 1.0),
+            frame.sun_direction.y,
+            frame.eye_light_smooth.y,
+            frame.dimension == 0
+        );
+    } else {
+        // Terrain & entity pixels
+        let view_pos = screen_to_view_pos_mat(
+            frame.projection_inverse,
+            input.uv,
+            input.depth,
+            frame.jitter,
+            false
+        );
+        let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
+        let world_dir = normalize_safe3(scene_pos);
+        let view_dist = length(view_pos);
+
+        let surf = surface_at(vec2<i32>(input.pixel));
+        var light_levels = vec2<f32>(0.0, 1.0);
+
+        if (surf.present) {
+            let surf_meta = unpack_surface_data(surf.data);
+            light_levels = surf_meta.light_levels;
+            let roughness = sqr(1.0 - clamp01(surf.smoothness));
+
+            if (surf_meta.ssr_multiplier > EPS && reflections && (opt_environment_reflections() || sky_reflections)) {
+                let ssr_col = get_specular_reflections_post(
+                    input.pixel,
+                    vec3<f32>(input.uv, input.depth),
+                    view_pos,
+                    surf.normal,
+                    world_dir,
+                    roughness,
+                    surf_meta.f0,
+                    surf_meta.is_metal,
+                    surf_meta.ssr_multiplier,
+                    surf_meta.light_levels.y,
+                    false
+                );
+                // Scale added SSR by border_fog * common_fog_alpha (exact algebraic parity with Photon d4 order)
+                let bf = select(
+                    1.0,
+                    border_fog_factor(scene_pos, world_dir, frame.far, frame.dimension == -1),
+                    border_fog
+                );
+                let cf_a = eval_common_fog_alpha(
+                    view_dist,
+                    false,
+                    frame.eye_in,
+                    frame.blindness,
+                    frame.darkness,
+                    biome_cave,
+                    frame.dimension
+                );
+                color_working += ssr_col * (bf * cf_a);
+            }
+        }
+
+        // Overworld clouds & rainbows in front of distant terrain
+        if (frame.dimension == 0) {
+            var app_dist = 1e6;
+            let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist);
+            if (!blocky_clouds && sqr(app_dist) < length_squared3(view_pos)) {
+                color_working = color_working * clouds_and_aurora.w + clouds_and_aurora.xyz;
+            }
+            if (rainbows_on) {
+                let rb_amt = frame_state_buf[FS_LIGHT_AMBIENT].w;
+                let rb_dist = min(
+                    view_dist,
+                    mix(app_dist, 1e6, linear_step(1.0, 0.95, clouds_and_aurora.w))
+                );
+                color_working = draw_rainbows(
+                    color_working,
+                    world_dir,
+                    rb_dist,
+                    frame.sun_direction,
+                    frame_state_buf[FS_LIGHT_SUN].rgb,
+                    rb_amt
+                );
+            }
+        }
+
+        color_working = purkinje_shift(
+            color_working,
+            light_levels,
+            frame.sun_direction.y,
+            frame.eye_light_smooth.y,
+            frame.dimension == 0
+        );
     }
 
-    // Exposure & vignette (1:1 with Photon c4_taa_exposure & c19_color_grading)
+    var scene_lin709 = max0_3(working_to_rec709(color_working));
+
     let exposure = exp2(-manual_exposure_value);
     scene_lin709 *= exposure;
 
     if (vignette_on) {
-        let biome_cave = frame_state_buf[FS_BIOME_W1].z;
         scene_lin709 *= compute_vignette(input.uv, biome_cave);
     }
 

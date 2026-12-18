@@ -362,8 +362,14 @@ class RPhotonHarness:
                 time.sleep(0.4)
                 continue
             raise RuntimeError(f"screenshot-sequence failed for {path.name}: {res}")
+        chat_tail: Any = None
+        try:
+            chat_tail = self.chat_log(20)
+        except Exception:
+            pass
         raise RuntimeError(
-            f"screenshot-sequence timed out waiting for settled world ({path.name}): {last_res}"
+            f"screenshot-sequence timed out waiting for settled world ({path.name}): "
+            f"{last_res} | chat={chat_tail}"
         )
 
     def gpu_passes_bench(self, seconds: float = 2.0) -> dict[str, Any]:

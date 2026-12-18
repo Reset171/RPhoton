@@ -425,7 +425,6 @@ fn render_overworld_sky_composed(
     if (apply_cave_and_purkinje) {
         let underground_fade = biome_cave * smoothstep(-0.1, 0.1, 0.4 - ray_dir.y);
         sky = mix(sky, vec3<f32>(0.0), underground_fade);
-        sky = purkinje_shift(sky, vec2<f32>(0.0, 1.0), frame.sun_direction.y, frame.eye_light_smooth.y, true);
     }
 
     return max0_3(sky);
