@@ -100,6 +100,7 @@ fn compute(input: ComputeInput) {
 
         let skylight_boost = get_skylight_boost(frame.sun_direction.y);
         let cp = compute_clouds_parameters(w, frame.sun_direction.y, ts.day_factor, frame.rain, frame.day_count);
+        let fp = compute_overworld_fog_parameters(w, bs, ts, frame.sun_direction.y, frame.rain, desert_sandstorm_on);
 
         frame_state_buf[FS_TIME_WEIGHTS] = vec4<f32>(ts.sunrise, ts.noon, ts.sunset, ts.midnight);
         frame_state_buf[FS_TIME_MISC] = vec4<f32>(ts.world_age, ts.day_factor, ts.blue_hour, ts.atmosphere_sat_boost_amount);
@@ -135,5 +136,8 @@ fn compute(input: ComputeInput) {
         frame_state_buf[FS_CUR_VIEW_0] = vec4<f32>(frame.view[0].xyz, 0.0);
         frame_state_buf[FS_CUR_VIEW_1] = vec4<f32>(frame.view[1].xyz, 0.0);
         frame_state_buf[FS_CUR_VIEW_2] = vec4<f32>(frame.view[2].xyz, 0.0);
+        frame_state_buf[FS_FOG_RAYLEIGH] = vec4<f32>(fp.rayleigh_scattering_coeff, 0.0);
+        frame_state_buf[FS_FOG_MIE_SCAT] = vec4<f32>(fp.mie_scattering_coeff, 0.0);
+        frame_state_buf[FS_FOG_MIE_EXT] = vec4<f32>(fp.mie_extinction_coeff, 0.0);
     }
 }

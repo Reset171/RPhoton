@@ -348,6 +348,8 @@ mod probes_sky;
 mod probes_clouds;
 #[cfg(test)]
 mod probes_lighting;
+#[cfg(test)]
+mod probes_fog_water;
 
 #[cfg(test)]
 mod tests {

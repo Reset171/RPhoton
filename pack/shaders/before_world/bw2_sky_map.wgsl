@@ -104,6 +104,36 @@ fn compute(input: ComputeInput) {
             false,
             false
         );
+
+        // Apply analytic fog over sky_map (1:1 with Photon d0_sky_map.fsh:160-170)
+        let aurora_lit = mix(aurora_bot_amt.rgb, aurora_top, 0.25) * aurora_bot_amt.w;
+        let sky_amb = sky_col + AURORA_CLOUD_LIGHTING * aurora_lit;
+        let direct_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+        let fog_params = unpack_fog_parameters(
+            frame_state_buf[FS_FOG_RAYLEIGH],
+            frame_state_buf[FS_FOG_MIE_SCAT],
+            frame_state_buf[FS_FOG_MIE_EXT]
+        );
+        let sky_fog = air_fog_analytic(
+            frame.camera_position,
+            frame.camera_position + ray_dir,
+            true,
+            frame.eye_light_smooth.y,
+            frame.eye_light_smooth.y,
+            1.0,
+            frame.render_distance,
+            fog_params,
+            frame.light_direction,
+            frame.sun_direction.y,
+            direct_col,
+            sky_amb,
+            frame.rain,
+            frame.blindness,
+            frame.darkness_factor,
+            sea_level,
+            overworld_fog_intensity
+        );
+        col = col * sky_fog.transmittance + sky_fog.scattering;
     }
 
     textureStore(sky_map, texel, vec4<f32>(max0_3(col), 1.0));

@@ -45,6 +45,9 @@ const FS_PREV_VIEW_2: u32 = 23u; // Previous frame's frame.view[2].xyz
 const FS_CUR_VIEW_0: u32 = 24u;  // Current frame's frame.view[0].xyz
 const FS_CUR_VIEW_1: u32 = 25u;  // Current frame's frame.view[1].xyz
 const FS_CUR_VIEW_2: u32 = 26u;  // Current frame's frame.view[2].xyz
+const FS_FOG_RAYLEIGH: u32 = 27u; // OverworldFogParameters.rayleigh_scattering_coeff
+const FS_FOG_MIE_SCAT: u32 = 28u; // OverworldFogParameters.mie_scattering_coeff
+const FS_FOG_MIE_EXT: u32 = 29u;  // OverworldFogParameters.mie_extinction_coeff
 
 // --- Octahedral unit vector encoding (exact match to Photon encoding.glsl) ---
 

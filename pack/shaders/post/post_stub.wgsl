@@ -5,6 +5,17 @@
 //   Overworld clouds & rainbows in front of terrain, Purkinje shift
 // - Exposure & vignette
 
+// Quintic smooth bilinear upsampler (1:1 with Photon c1_blend_layers.fsh:194-205)
+fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, coord_in: vec2<f32>) -> vec4<f32> {
+    let res = vec2<f32>(textureDimensions(tex, 0));
+    let coord = coord_in * res + vec2<f32>(0.5);
+    let i = floor(coord);
+    var f = coord - i;
+    f = f * f * f * (f * (f * 6.0 - vec2<f32>(15.0)) + vec2<f32>(10.0));
+    let uv_s = (i + f - vec2<f32>(0.5)) / res;
+    return textureSampleLevel(tex, samp, uv_s, 0.0);
+}
+
 fn compute_vignette(uv: vec2<f32>, biome_cave: f32) -> f32 {
     const VIGNETTE_SIZE: f32 = 16.0;
     let vig_i = 0.08 * vignette_intensity;
@@ -70,12 +81,32 @@ fn post(input: PostInput) -> vec4<f32> {
         let cs = textureSampleLevel(cloud_shadow_map, linear_sampler, input.uv, 0.0).rgb;
         return vec4<f32>(clamp01_3(cs), 1.0);
     }
+    if (debug_view == DEBUG_VL_FOG) {
+        let vs = smooth_filter_tex(vl_scat, linear_sampler, input.uv).rgb;
+        let vt = smooth_filter_tex(vl_trans, linear_sampler, input.uv).rgb;
+        let vis = max0_3(working_to_rec709(vs * 4.0 + (vec3<f32>(1.0) - vt) * 0.25));
+        return vec4<f32>(vis, 1.0);
+    }
 
     let biome_cave = frame_state_buf[FS_BIOME_W1].z;
     let nether_amb = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
-    var color_working = rec709_to_working(max0_3(input.color.rgb));
+    let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+    var ambient_col = nether_amb;
+    if (frame.dimension == 0) {
+        ambient_col = select(
+            textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+            sky_sh_buf[9].rgb,
+            sh_skylight
+        );
+    }
 
-    if (input.depth <= 0.0) {
+    var color_working = rec709_to_working(max0_3(input.color.rgb));
+    var front_world_pos = frame.camera_position + horizon_view_direction(input.uv) * frame.render_distance;
+    var front_view_dist = frame.render_distance;
+    var front_world_dir = horizon_view_direction(input.uv);
+    let is_sky_pixel = input.depth <= 0.0;
+
+    if (is_sky_pixel) {
         // Sky pixels
         if (frame.dimension == -1) {
             color_working = render_nether_sky();
@@ -110,7 +141,7 @@ fn post(input: PostInput) -> vec4<f32> {
         }
 
         let cf_sky = eval_common_fog(
-            frame.far,
+            frame.render_distance,
             true,
             frame.eye_in,
             frame.blindness,
@@ -139,9 +170,18 @@ fn post(input: PostInput) -> vec4<f32> {
         let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
         let world_dir = normalize_safe3(scene_pos);
         let view_dist = length(view_pos);
+        front_world_pos = scene_pos + frame.camera_position;
+        front_view_dist = view_dist;
+        front_world_dir = world_dir;
 
         let surf = surface_at(vec2<i32>(input.pixel));
         var light_levels = vec2<f32>(0.0, 1.0);
+        if (!surf.present) {
+            let bg_surf = bitcast<vec4<f32>>(textureLoad(scene_surface, vec2<i32>(input.pixel), 0));
+            if (bg_surf.w > 0.0) {
+                light_levels = unpack_surface_data(bg_surf.w).light_levels;
+            }
+        }
 
         if (surf.present) {
             let surf_meta = unpack_surface_data(surf.data);
@@ -165,7 +205,7 @@ fn post(input: PostInput) -> vec4<f32> {
                 // Scale added SSR by border_fog * common_fog_alpha (exact algebraic parity with Photon d4 order)
                 let bf = select(
                     1.0,
-                    border_fog_factor(scene_pos, world_dir, frame.far, frame.dimension == -1),
+                    border_fog_factor(scene_pos, world_dir, frame.render_distance, frame.dimension == -1),
                     border_fog
                 );
                 let cf_a = eval_common_fog_alpha(
@@ -212,6 +252,53 @@ fn post(input: PostInput) -> vec4<f32> {
             frame.eye_light_smooth.y,
             frame.dimension == 0
         );
+    }
+
+    // Apply volumetric fog (or exact analytic fallback when VL is disabled)
+    // 1:1 with Photon program/c1_blend_layers.fsh:439-500
+    if (opt_vl_fog()) {
+        let fog_trans = clamp01_3(smooth_filter_tex(vl_trans, linear_sampler, input.uv).rgb);
+        let fog_scat = max0_3(smooth_filter_tex(vl_scat, linear_sampler, input.uv).rgb);
+        color_working = color_working * fog_trans + fog_scat;
+    } else if (frame.eye_in == 1u) {
+        let LoV = dot(front_world_dir, frame.light_direction);
+        let wf = water_fog_simple(
+            light_col,
+            ambient_col,
+            water_base_absorption_coeff(),
+            vec2<f32>(0.0, frame.eye_light_smooth.y),
+            front_view_dist,
+            LoV,
+            15.0 * frame.eye_light_smooth.y,
+            blocklight_i
+        );
+        color_working = color_working * wf.transmittance + wf.scattering;
+    } else if (frame.dimension == 0) {
+        let fog_params = unpack_fog_parameters(
+            frame_state_buf[FS_FOG_RAYLEIGH],
+            frame_state_buf[FS_FOG_MIE_SCAT],
+            frame_state_buf[FS_FOG_MIE_EXT]
+        );
+        let af = air_fog_analytic(
+            frame.camera_position,
+            front_world_pos,
+            is_sky_pixel,
+            frame.eye_light_smooth.y,
+            frame.eye_light_smooth.y,
+            1.0,
+            frame.render_distance,
+            fog_params,
+            frame.light_direction,
+            frame.sun_direction.y,
+            light_col,
+            ambient_col,
+            frame.rain,
+            frame.blindness,
+            frame.darkness_factor,
+            sea_level,
+            overworld_fog_intensity
+        );
+        color_working = color_working * af.transmittance + af.scattering;
     }
 
     var scene_lin709 = max0_3(working_to_rec709(color_working));

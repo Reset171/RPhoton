@@ -249,8 +249,10 @@ fn get_weather_color(sun_dir_y: f32, may_snow: f32, may_sandstorm: f32) -> vec3<
 
 fn get_nether_ambient_color(fog_color_linear709: vec3<f32>, use_biome: bool, nether_i_val: f32) -> vec3<f32> {
     if (use_biome) {
-        // Horizon API 0.2 fog_color is already linear BT.709 (decoded with pow 2.2)
-        var nc = rec709_to_working(fog_color_linear709);
+        // Horizon API 0.2 decodes frame.fog_color with pow(c, 2.2); Photon uses srgb_eotf_inv(fogColor).
+        // Recover gamma first so dark Nether fog matches Photon's sRGB linear segment 1:1.
+        let fog_srgb = pow(clamp01_3(fog_color_linear709), vec3<f32>(1.0 / 2.2));
+        var nc = from_srgb(fog_srgb);
         nc /= max(dot(nc, LUMINANCE_REC2020), EPS);
         nc = mix(vec3<f32>(1.0), nc, NETHER_S);
         return nc * (0.05 * nether_i_val);

@@ -2,7 +2,7 @@
 // Ported 1:1 from Photon Shaders include/vertex/displacement.glsl.
 // Note: vertex stage also runs for the shadow map and therefore reads zero kept resources.
 
-fn gerstner_wave(
+fn vertex_gerstner_wave(
     coord: vec2<f32>,
     wave_dir: vec2<f32>,
     t: f32,
@@ -23,7 +23,7 @@ fn get_water_displacement(world_pos: vec3<f32>, skylight: f32) -> f32 {
     const WAVELENGTH: f32 = 1.0;
     const WAVE_DIR: vec2<f32> = vec2<f32>(0.8660254037844387, 0.5);
 
-    let wave = gerstner_wave(
+    let wave = vertex_gerstner_wave(
         world_pos.xy * WAVE_FREQUENCY,
         WAVE_DIR,
         frame.time * WAVE_SPEED,

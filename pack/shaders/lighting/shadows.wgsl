@@ -72,19 +72,34 @@ fn shadow_depth_span_blocks() -> f32 {
     return rcp(max(length(z_row), 1e-6));
 }
 
+// Procedural water caustics (1:1 with Photon shadow.fsh:110-150 when WATER_CAUSTICS enabled)
+fn eval_water_caustics_at(world_pos: vec3<f32>) -> f32 {
+    if (!opt_water_caustics()) {
+        return 1.0;
+    }
+    const T_SPEED: f32 = 0.5;
+    const DIST_WATER: f32 = 5.0;
+    let t = T_SPEED * frame.time;
+    let c0 = -world_pos.xz + vec2<f32>(0.0, 0.25 * t);
+    var ns = array<f32, 3>(0.0, 0.0, 0.0);
+    for (var k: i32 = 0; k < 3; k = k + 1) {
+        let off = vec2<f32>(select(0.0, 0.15, k == 1), select(0.0, 0.15, k == 2));
+        ns[k] = textureSampleLevel(noise, noise_sampler, (c0 + off) * 0.007, 0.0).y;
+    }
+    let dx = (ns[1] - ns[0]) * 0.4 * water_wave_strength;
+    let dz = (ns[2] - ns[0]) * 0.4 * water_wave_strength;
+    let wn = normalize_safe3(vec3<f32>(-dx, 1.0, -dz));
+    let refr = refract_safe(frame.light_direction, wn, AIR_IOR / WATER_IOR);
+    return clamp(1.0 + (refr.x + refr.z) * DIST_WATER * WATER_CAUSTICS_INTENSITY * 1.5, 0.35, 2.25);
+}
+
 // Convert Horizon linear BT.709 shadow_color into Photon Rec. 2020 transmittance
-fn eval_translucent_shadow_tint(sc: vec4<f32>) -> vec3<f32> {
+fn eval_translucent_shadow_tint(sc: vec4<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     if (sc.a >= 0.995) {
-        // Water (Horizon marks fluids with alpha == 1.0): apply Beer-Lambert water absorption
-        const BASE_WATER_ABS: vec3<f32> = vec3<f32>(0.39, 0.14, 0.07) * REC709_TO_REC2020;
-        const FOREST_WATER_ABS: vec3<f32> = vec3<f32>(0.312516, 0.257474, 0.051202);
-        var abs_coeff = BASE_WATER_ABS;
-        if (biome_water_color) {
-            let bw = rec709_to_working(max0_3(sc.rgb));
-            let b_abs = -0.15 * log(bw + vec3<f32>(EPS)) - FOREST_WATER_ABS;
-            abs_coeff = max0_3(BASE_WATER_ABS + b_abs * 0.33);
-        }
-        return clamp01_3(exp(-abs_coeff * 5.0));
+        // Water (Horizon marks fluids with alpha == 1.0): Beer-Lambert absorption + optional caustics
+        let abs_coeff = biome_water_coeff(rec709_to_working(max0_3(sc.rgb)), biome_water_color);
+        let caustics = eval_water_caustics_at(world_pos);
+        return clamp(exp(-abs_coeff * 5.0) * caustics, vec3<f32>(0.0), vec3<f32>(4.0));
     }
     if (sc.a <= 0.01) {
         return vec3<f32>(1.0);
@@ -130,7 +145,7 @@ fn blocker_search(scene_pos: vec3<f32>, dither: f32, has_sss: bool) -> vec2<f32>
     return vec2<f32>(blocker_depth, sss_depth);
 }
 
-fn shadow_basic(shadow_screen_pos: vec3<f32>, use_color: bool) -> vec3<f32> {
+fn shadow_basic(shadow_screen_pos: vec3<f32>, world_pos: vec3<f32>, use_color: bool) -> vec3<f32> {
     let shadow = textureSampleCompareLevel(
         shadow_map,
         shadow_sampler,
@@ -147,7 +162,7 @@ fn shadow_basic(shadow_screen_pos: vec3<f32>, use_color: bool) -> vec3<f32> {
     let depth_t = textureLoad(shadow_map_translucent, texel, 0);
     let sc = textureLoad(shadow_color, texel, 0);
     let w = step(depth_t, shadow_screen_pos.z) * step(0.01, sc.a);
-    let col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc), w);
+    let col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc, world_pos), w);
     return shadow * col;
 }
 
@@ -156,6 +171,7 @@ fn eval_shadow_pcf(
     shadow_clip_xy: vec2<f32>,
     shadow_screen_pos_t: vec3<f32>,
     shadow_clip_xy_t: vec2<f32>,
+    world_pos: vec3<f32>,
     penumbra_size: f32,
     dither: f32,
     use_color: bool
@@ -189,7 +205,7 @@ fn eval_shadow_pcf(
             let depth_t = textureLoad(shadow_map_translucent, texel, 0);
             let sc = textureLoad(shadow_color, texel, 0);
             let is_tinted = step(depth_t, shadow_screen_pos_t.z) * step(0.01, sc.a);
-            let tint_col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc), is_tinted);
+            let tint_col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc, world_pos), is_tinted);
             color_sum += tint_col;
             weight_sum += 1.0;
         }
@@ -258,7 +274,7 @@ fn get_filtered_shadows(
         scene_pos,
         shadow_screen_pos,
         frame.shadow_distance,
-        frame.far
+        frame.render_distance
     );
     if (*distance_fade >= 1.0) {
         return vec3<f32>(1.0);
@@ -303,16 +319,18 @@ fn get_filtered_shadows(
     let shadow_clip_t = frame.shadow_view_proj * vec4<f32>(biased_t, 1.0);
     let shadow_screen_t = vec3<f32>(shadow_clip_to_uv(shadow_clip_t.xy), min(shadow_clip_t.z, 1.0));
 
+    let world_pos = scene_pos + frame.camera_position;
     if (shadow_pcf) {
         return eval_shadow_pcf(
             shadow_screen_pos,
             shadow_clip.xy,
             shadow_screen_t,
             shadow_clip_t.xy,
+            world_pos,
             penumbra_size,
             dither,
             use_color
         );
     }
-    return shadow_basic(shadow_screen_pos, use_color);
+    return shadow_basic(shadow_screen_pos, world_pos, use_color);
 }

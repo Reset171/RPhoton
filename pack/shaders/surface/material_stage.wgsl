@@ -48,32 +48,24 @@ fn sample_surface_ao(
     let i0 = vec2<i32>(floor(half_pos));
     let f = fract(half_pos);
 
-    let t00 = clamp(i0, vec2<i32>(0), max_t);
-    let t10 = clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), max_t);
-    let t01 = clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), max_t);
-    let t11 = clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), max_t);
+    var upscaled = vec4<f32>(0.0);
+    var w_sum = 0.0;
+    for (var dy: i32 = 0; dy < 2; dy = dy + 1) {
+        for (var dx: i32 = 0; dx < 2; dx = dx + 1) {
+            let tt = clamp(i0 + vec2<i32>(dx, dy), vec2<i32>(0), max_t);
+            let m = unpack_ao_meta(textureLoad(ao_meta_previous, tt, 0).x);
+            let bil = select(1.0 - f.x, f.x, dx == 1) * select(1.0 - f.y, f.y, dy == 1);
+            let w = select(0.0, exp2(-10.0 * abs(m.x - cur_lin_z)) * bil, m.y > 0.0);
+            upscaled += textureLoad(ao_history_previous, tt, 0) * w;
+            w_sum += w;
+        }
+    }
 
-    let a00 = textureLoad(ao_history_previous, t00, 0);
-    let a10 = textureLoad(ao_history_previous, t10, 0);
-    let a01 = textureLoad(ao_history_previous, t01, 0);
-    let a11 = textureLoad(ao_history_previous, t11, 0);
-
-    let m00 = unpack_ao_meta(textureLoad(ao_meta_previous, t00, 0).x);
-    let m10 = unpack_ao_meta(textureLoad(ao_meta_previous, t10, 0).x);
-    let m01 = unpack_ao_meta(textureLoad(ao_meta_previous, t01, 0).x);
-    let m11 = unpack_ao_meta(textureLoad(ao_meta_previous, t11, 0).x);
-
-    let w00 = select(0.0, exp2(-10.0 * abs(m00.x - cur_lin_z)) * (1.0 - f.x) * (1.0 - f.y), m00.y > 0.0);
-    let w10 = select(0.0, exp2(-10.0 * abs(m10.x - cur_lin_z)) * (f.x - f.x * f.y), m10.y > 0.0);
-    let w01 = select(0.0, exp2(-10.0 * abs(m01.x - cur_lin_z)) * (f.y - f.x * f.y), m01.y > 0.0);
-    let w11 = select(0.0, exp2(-10.0 * abs(m11.x - cur_lin_z)) * (f.x * f.y), m11.y > 0.0);
-
-    let w_sum = w00 + w10 + w01 + w11;
     if (w_sum <= 1e-4) {
         return;
     }
 
-    let upscaled = (a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11) * rcp(w_sum);
+    upscaled *= rcp(w_sum);
     *ao_out = clamp01(upscaled.x);
     *ambient_sss_out = clamp01(upscaled.y);
 
@@ -91,7 +83,357 @@ fn sample_surface_ao(
     *bent_normal_out = bent;
 }
 
+fn shade_translucent_material(input: MaterialInput) -> Surface {
+    let scene_pos = input.position;
+    let world_pos = scene_pos + frame.camera_position;
+    let is_water = input.material == MAT_WATER || input.fluid == 1u;
+    let world_dir = normalize_safe3(scene_pos);
+    var flat_normal = normalize_safe3(input.normal);
+    // Horizon's fluid mesher emits water back-faces with QuadLook.face = Up (+Y);
+    // flip to face the camera so underwater water-surface waves, reflections & refraction match Photon 1:1.
+    if (is_water && dot(flat_normal, world_dir) > 0.0) {
+        flat_normal = -flat_normal;
+    }
+    let view_pos = (frame.view * vec4<f32>(scene_pos, 1.0)).xyz;
+    let view_dist = length(view_pos);
+    let front_clip = frame.projection * vec4<f32>(view_pos, 1.0);
+    let front_depth = clamp01(front_clip.z / max(front_clip.w, EPS));
+    let screen_pos = vec3<f32>(input.screen, front_depth);
+
+    let full_dims = vec2<i32>(textureDimensions(opaque_depth));
+    let full_dims_f = vec2<f32>(full_dims);
+    let max_t = full_dims - vec2<i32>(1);
+    let px_t = clamp(vec2<i32>(input.screen * full_dims_f), vec2<i32>(0), max_t);
+    let back_depth = textureLoad(opaque_depth, px_t, 0);
+    let back_is_sky = back_depth <= 0.0;
+
+    var back_world_pos: vec3<f32>;
+    var layer_dist: f32;
+    if (back_is_sky) {
+        back_world_pos = frame.camera_position + world_dir * frame.render_distance;
+        layer_dist = max0(frame.render_distance - view_dist);
+    } else {
+        let back_view = screen_to_view_pos_mat(
+            frame.projection_inverse,
+            input.screen,
+            back_depth,
+            frame.jitter,
+            false
+        );
+        let back_scene = (frame.view_inverse * vec4<f32>(back_view, 1.0)).xyz;
+        back_world_pos = back_scene + frame.camera_position;
+        layer_dist = distance(scene_pos, back_scene);
+    }
+
+    let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+    var ambient_col = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
+    if (frame.dimension == 0) {
+        ambient_col = select(
+            textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+            sky_sh_buf[9].rgb,
+            sh_skylight
+        );
+    }
+
+    var light_levels = clamp01_2(input.light);
+    var normal = flat_normal;
+    var normal_tangent = vec3<f32>(0.0, 0.0, 1.0);
+    var frag_alpha = input.albedo.a;
+    var mat: Material;
+
+    if (is_water) {
+        let albedo_tex_srgb = vec4<f32>(
+            pow(clamp01_3(input.albedo.rgb), vec3<f32>(1.0 / 2.2)),
+            input.albedo.a
+        );
+        let tint_srgb = pow(clamp01_3(input.tint.rgb), vec3<f32>(1.0 / 2.2));
+        mat = get_water_material(
+            albedo_tex_srgb,
+            tint_srgb,
+            world_dir,
+            flat_normal,
+            layer_dist,
+            light_levels,
+            ambient_col,
+            &frag_alpha
+        );
+
+        if (water_waves) {
+            var tbn_fixed: mat3x3<f32>;
+            if (abs(flat_normal.y) > 0.99) {
+                tbn_fixed = mat3x3<f32>(
+                    vec3<f32>(1.0, 0.0, 0.0),
+                    vec3<f32>(0.0, 0.0, 1.0),
+                    vec3<f32>(0.0, select(-1.0, 1.0, flat_normal.y >= 0.0), 0.0)
+                );
+            } else {
+                let t_vec = normalize_safe3(input.tangent.xyz);
+                let b_vec = normalize_safe3(cross(flat_normal, t_vec) * input.tangent.w);
+                tbn_fixed = mat3x3<f32>(t_vec, b_vec, flat_normal);
+            }
+
+            var w_coord = -(world_pos * tbn_fixed).xy;
+            let vert_side = abs(flat_normal.y) < EPS;
+            let flowing = abs(flat_normal.y) < 0.99 || vert_side;
+            var flow_dir = vec2<f32>(0.0);
+            if (vert_side) {
+                flow_dir = (vec3<f32>(0.0, 1.0, 0.0) * tbn_fixed).xy;
+            } else if (flowing) {
+                flow_dir = normalize_safe2(flat_normal.xz);
+            }
+
+            if (opt_water_parallax()) {
+                let dir_tan = world_dir * tbn_fixed;
+                w_coord = get_water_parallax_coord(dir_tan, w_coord, flow_dir, flowing);
+            }
+
+            normal_tangent = get_water_normal(
+                scene_pos,
+                flat_normal,
+                w_coord,
+                flow_dir,
+                light_levels.y,
+                flowing
+            );
+            normal = normalize_safe3(tbn_fixed * normal_tangent);
+        }
+    } else {
+        let albedo_lin709 = max0_3(input.albedo.rgb * input.tint.rgb);
+        var albedo_srgb = pow(clamp01_3(albedo_lin709), vec3<f32>(1.0 / 2.2));
+        if (white_world) {
+            albedo_srgb = vec3<f32>(1.0);
+        }
+
+        if (fancy_nether_portal && input.material == MAT_LIGHT_NETHER_PORTAL) {
+            let edge_dist = layer_dist * max_of3(abs(world_dir));
+            let edge_hl = cube(max0(1.0 - 2.0 * edge_dist));
+            albedo_srgb = clamp01_3(albedo_srgb * (1.0 + 1.25 * edge_hl));
+            frag_alpha = clamp01(frag_alpha * (1.0 + 0.5 * edge_hl));
+        }
+
+        mat = material_from(
+            albedo_srgb,
+            input.material,
+            world_pos,
+            flat_normal,
+            frame.camera_position,
+            hardcoded_specular,
+            hardcoded_emission,
+            hardcoded_sss
+        );
+
+        if (block_pbr_maps()) {
+            if (normal_mapping) {
+                let nm_raw = block_normal_map(input.uv);
+                let nm_dec = decode_labpbr_normal(nm_raw.xyz);
+                normal_tangent = nm_dec.xyz;
+                let t_vec = normalize_safe3(input.tangent.xyz);
+                let b_vec = normalize_safe3(cross(flat_normal, t_vec) * input.tangent.w);
+                let tbn = mat3x3<f32>(t_vec, b_vec, flat_normal);
+                normal = normalize_safe3(tbn * normal_tangent);
+                light_levels *= mix(0.7, 1.0, nm_dec.w);
+            }
+            if (specular_mapping) {
+                mat = decode_labpbr_specular(block_specular_map(input.uv), mat);
+            }
+        }
+    }
+
+    let NoL = dot(normal, frame.light_direction);
+    let NoV = clamp01(dot(normal, -world_dir));
+    let LoV = dot(frame.light_direction, -world_dir);
+    let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
+    let LoH = LoV * half_norm + half_norm;
+
+    let cloud_sh = get_cloud_shadows(scene_pos);
+    var shadows_col = vec3<f32>(1.0);
+    var shadow_dist_fade = 1.0;
+    var sss_depth = 0.0;
+
+    if (frame.dimension != -1) {
+        shadows_col = vec3<f32>(0.0);
+        if (NoL > 1e-3 || mat.sss_amount > 1e-3) {
+            var sh_near = vec3<f32>(0.0);
+            var sss_d_near = 0.0;
+            if (shadows && frame.has_shadow == 1u) {
+                sh_near = get_filtered_shadows(
+                    scene_pos,
+                    flat_normal,
+                    input.screen,
+                    light_levels.y,
+                    cloud_sh,
+                    mat.sss_amount,
+                    &shadow_dist_fade,
+                    &sss_d_near
+                );
+            }
+            let sh_distant = get_lightmap_shadows(light_levels.y);
+            shadows_col = mix(sh_near, vec3<f32>(sh_distant), clamp01(shadow_dist_fade));
+            sss_depth = mix(sss_d_near, 0.0, clamp01(shadow_dist_fade));
+        }
+    }
+
+    var frag_rgb = get_diffuse_lighting(
+        mat,
+        scene_pos,
+        normal,
+        flat_normal,
+        flat_normal,
+        shadows_col,
+        light_levels,
+        1.0,
+        0.0,
+        sss_depth,
+        cloud_sh,
+        shadow_dist_fade,
+        input.colored_light,
+        NoL,
+        LoV
+    ) * frag_alpha;
+
+    if (frame.dimension != -1) {
+        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
+        let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
+        let spec_hl = eval_specular_highlight_raw(
+            mat.albedo,
+            mat.f0,
+            mat.f82,
+            mat.roughness,
+            mat.is_metal,
+            mat.is_hardcoded_metal,
+            NoL,
+            NoV,
+            LoV,
+            LoH,
+            light_rad,
+            skip_new_moon
+        );
+        frag_rgb += spec_hl * light_col * shadows_col * cloud_sh;
+    }
+
+    if (mat.ssr_multiplier > EPS && reflections && (opt_environment_reflections() || sky_reflections)) {
+        frag_rgb += get_translucent_reflections(
+            mat,
+            screen_pos,
+            view_pos,
+            world_pos,
+            normal,
+            world_dir,
+            light_levels.y,
+            light_col,
+            ambient_col,
+            is_water
+        );
+    }
+
+    var tr_col = vec4<f32>(frag_rgb, frag_alpha);
+    if (is_water) {
+        tr_col = water_absorption_approx(
+            tr_col,
+            input.tint.rgb,
+            light_col,
+            ambient_col,
+            light_levels,
+            sss_depth,
+            layer_dist,
+            LoV,
+            frame.eye_in != 1u || dot(flat_normal, world_dir) >= 0.0,
+            cloud_sh
+        );
+        if (snells_window && frame.eye_in == 1u) {
+            tr_col.a = mix(tr_col.a, 1.0, fresnel_dielectric_n(NoV, AIR_IOR / WATER_IOR).x);
+        }
+    }
+
+    let biome_cave = frame_state_buf[FS_BIOME_W1].z;
+    let nether_amb = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
+    let cf = eval_common_fog(
+        view_dist,
+        false,
+        frame.eye_in,
+        frame.blindness,
+        frame.darkness_factor,
+        biome_cave,
+        frame.dimension,
+        nether_amb
+    );
+    tr_col = vec4<f32>(tr_col.rgb * cf.a + cf.rgb, clamp01(tr_col.a));
+
+    let bf = select(
+        1.0,
+        border_fog_factor(scene_pos, world_dir, frame.render_distance, frame.dimension == -1),
+        border_fog
+    );
+
+    if (is_water) {
+        // Exact Photon c1_blend_layers refraction + behind-water analytic fog + water composite
+        var refr_uv = input.screen;
+        if (refraction_mode != REFRACTION_OFF) {
+            let cand_uv = input.screen + normal_tangent.xy * rcp(max(view_dist, 1.0))
+                * min(layer_dist, 8.0) * (0.1 * REFRACTION_INTENSITY);
+            let cand_t = clamp(vec2<i32>(clamp01_2(cand_uv) * full_dims_f), vec2<i32>(0), max_t);
+            let depth_refr = textureLoad(opaque_depth, cand_t, 0);
+            if (depth_refr <= front_depth && all(cand_uv >= vec2<f32>(0.0)) && all(cand_uv <= vec2<f32>(1.0))) {
+                refr_uv = cand_uv;
+            }
+        }
+
+        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+        let refr_t = clamp(
+            vec2<i32>(clamp01_2(refr_uv) * vec2<f32>(oc_dims)),
+            vec2<i32>(0),
+            oc_dims - vec2<i32>(1)
+        );
+        var bg_working = rec709_to_working(
+            max0_3(textureLoad(opaque_color, refr_t, 0).rgb)
+        );
+        let orig_working = bg_working;
+
+        if (frame.dimension == 0) {
+            let fog_params = unpack_fog_parameters(
+                frame_state_buf[FS_FOG_RAYLEIGH],
+                frame_state_buf[FS_FOG_MIE_SCAT],
+                frame_state_buf[FS_FOG_MIE_EXT]
+            );
+            let af_behind = air_fog_analytic(
+                world_pos,
+                back_world_pos,
+                back_is_sky,
+                frame.eye_light_smooth.y,
+                frame.eye_light_smooth.y,
+                1.0,
+                frame.render_distance,
+                fog_params,
+                frame.light_direction,
+                frame.sun_direction.y,
+                light_col,
+                ambient_col,
+                frame.rain,
+                frame.blindness,
+                frame.darkness_factor,
+                sea_level,
+                overworld_fog_intensity
+            );
+            bg_working = bg_working * af_behind.transmittance + af_behind.scattering;
+        }
+
+        var final_working = bg_working * (1.0 - tr_col.a) + tr_col.rgb;
+        final_working = mix(orig_working, final_working, bf);
+        return Surface(vec4<f32>(max0_3(working_to_rec709(final_working)), 1.0));
+    }
+
+    // Stained glass, ice, slime, honey, Nether portal: algebraically exact hardware SrcAlpha blend
+    let out_a = clamp(tr_col.a * bf, 0.01, 1.0);
+    let out_lin709 = max0_3(working_to_rec709(tr_col.rgb * bf)) * rcp(out_a);
+    return Surface(vec4<f32>(out_lin709, out_a));
+}
+
 fn material(input: MaterialInput) -> Surface {
+    if (input.translucent) {
+        return shade_translucent_material(input);
+    }
+
     let scene_pos = input.position;
     let world_pos = scene_pos + frame.camera_position;
     let flat_normal = normalize_safe3(input.normal);

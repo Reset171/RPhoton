@@ -403,7 +403,7 @@ fn apply_surface_border_and_common_fog(
             let s_uv = project_sky(world_dir) * vec2<f32>(191.0 / 192.0, 1.0);
             bf_col = textureSampleLevel(sky_map, galaxy_top_sampler, s_uv, 0.0).rgb;
         }
-        let bf = border_fog_factor(scene_pos, world_dir, frame.far, frame.dimension == -1);
+        let bf = border_fog_factor(scene_pos, world_dir, frame.render_distance, frame.dimension == -1);
         col = mix(bf_col, col, bf);
     }
 

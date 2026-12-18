@@ -52,10 +52,12 @@ files = [
   "shaders/sky/celestials.wgsl",
   "shaders/sky/clouds_common.wgsl",
   "shaders/fog/simple_fog.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
   "shaders/surface/material_pbr.wgsl",
   "shaders/lighting/bsdf.wgsl",
   "shaders/lighting/shadows.wgsl",
   "shaders/lighting/diffuse.wgsl",
+  "shaders/surface/water.wgsl",
 ]
 coverage = "engine"
 reads = [
@@ -79,6 +81,7 @@ files = [
   "shaders/sky/celestials.wgsl",
   "shaders/sky/clouds_common.wgsl",
   "shaders/fog/simple_fog.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
   "shaders/surface/material_pbr.wgsl",
   "shaders/lighting/bsdf.wgsl",
   "shaders/lighting/shadows.wgsl",
@@ -227,6 +230,18 @@ format = "r32uint"
 scale = 0.5
 keep = "view"
 
+[[resource]]
+name = "vl_scat"
+format = "rgba16float"
+size = [960, 540]
+keep = "view"
+
+[[resource]]
+name = "vl_trans"
+format = "rgba16float"
+size = [960, 540]
+keep = "view"
+
 # ---------------------
 #   Before-World Passes
 # ---------------------
@@ -237,6 +252,7 @@ file = "shaders/before_world/bw0_init.wgsl"
 files = [
   "shaders/sky/atmosphere.wgsl",
   "shaders/sky/clouds_common.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
 ]
 dispatch = [32, 64, 32]
 workgroup = [4, 4, 4]
@@ -267,6 +283,7 @@ files = [
   "shaders/sky/clouds_volumetric.wgsl",
   "shaders/sky/clouds_planar.wgsl",
   "shaders/sky/clouds_march.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
 ]
 dispatch = [192, 108, 1]
 workgroup = [8, 8, 1]
@@ -329,6 +346,19 @@ reads = ["frame_state_buf", "ao_history_previous", "ao_meta_previous"]
 writes = ["ao_history", "ao_meta"]
 
 [[post]]
+name = "Half-res volumetric fog"
+compute = true
+file = "shaders/post/p4_vl.wgsl"
+files = [
+  "shaders/fog/simple_fog.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
+]
+dispatch = [960, 540, 1]
+workgroup = [8, 8, 1]
+reads = ["frame_state_buf", "sky_map", "sky_sh_buf"]
+writes = ["vl_scat", "vl_trans"]
+
+[[post]]
 name = "Debug & composite"
 file = "shaders/post/post_stub.wgsl"
 files = [
@@ -336,10 +366,11 @@ files = [
   "shaders/sky/projection.wgsl",
   "shaders/sky/celestials.wgsl",
   "shaders/fog/simple_fog.wgsl",
+  "shaders/fog/overworld_fog.wgsl",
   "shaders/lighting/bsdf.wgsl",
   "shaders/lighting/reflections.wgsl",
 ]
-reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data", "ao_history"]
+reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_shadow_map", "clouds_history", "clouds_data", "ao_history", "vl_scat", "vl_trans"]
 
 # ---------------
 #   Sprite Tags
