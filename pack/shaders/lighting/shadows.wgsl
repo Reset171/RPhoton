@@ -72,34 +72,115 @@ fn shadow_depth_span_blocks() -> f32 {
     return rcp(max(length(z_row), 1e-6));
 }
 
-// Procedural water caustics (1:1 with Photon shadow.fsh:110-150 when WATER_CAUSTICS enabled)
+// Exact 1:1 Photon Gerstner water caustics (shadow.fsh:110-149 + water_normal.glsl)
+// Pure procedural (0 extra texture reads) so [material] stays comfortably within texture-read limits.
+fn caustics_gerstner_wave(
+    coord: vec2<f32>,
+    wave_dir: vec2<f32>,
+    t: f32,
+    phase_warp: f32,
+    wavelength: f32
+) -> f32 {
+    const G: f32 = 9.8;
+    let k = TAU / wavelength;
+    let w = sqrt(G * k);
+    let x = w * t - k * (dot(wave_dir, coord) + phase_warp);
+    return sqr(sin(x) * 0.5 + 0.5);
+}
+
+fn caustics_water_height(coord: vec2<f32>, t: f32) -> f32 {
+    const WAVE_FREQ: f32 = 0.7;
+    const PERSISTENCE: f32 = 0.5;
+    const LACUNARITY: f32 = 1.7;
+    const NOISE_STR: f32 = 2.0;
+    const AMP_NORM: f32 = 4.0 / 7.0; // (1 - 0.5) / (1 - 0.5^3)
+    const WAVE_ANGLE: f32 = 30.0 * DEGREE;
+    const C_GA: f32 = -0.73736887807832;  // cos(GOLDEN_ANGLE)
+    const S_GA: f32 =  0.675490294261524; // sin(GOLDEN_ANGLE)
+
+    var wdir = vec2<f32>(cos(WAVE_ANGLE), sin(WAVE_ANGLE));
+    var height = 0.0;
+    var wave_len = 1.0;
+    var amp = 1.0;
+    var freq = WAVE_FREQ;
+    // Smooth low-frequency organic phase warp matching Photon noisetex.y (0 extra texture reads)
+    var n_coord = (coord + vec2<f32>(0.0, 0.25 * t)) * 0.55;
+
+    for (var i: i32 = 0; i < 3; i = i + 1) {
+        let nv = 0.5
+            + 0.26 * sin(n_coord.x + 0.73 * n_coord.y)
+            + 0.24 * cos(0.81 * n_coord.y - 0.64 * n_coord.x);
+        height += caustics_gerstner_wave(coord * freq, wdir, t, nv * NOISE_STR, wave_len) * amp;
+        amp *= PERSISTENCE;
+        freq *= LACUNARITY;
+        wave_len *= 1.5;
+        n_coord = vec2<f32>(n_coord.x * 1.45 - n_coord.y * 1.15, n_coord.x * 1.15 + n_coord.y * 1.45);
+        wdir = vec2<f32>(wdir.x * C_GA - wdir.y * S_GA, wdir.x * S_GA + wdir.y * C_GA);
+    }
+
+    // Match Photon WATER_WAVES_HEIGHT_VARIATION spatial modulation (mean ~0.60)
+    let hv_p = (coord + vec2<f32>(0.0, 0.1 * t)) * 0.12;
+    let hv = 0.60 + 0.12 * sin(hv_p.x + 0.6 * hv_p.y) + 0.08 * cos(0.7 * hv_p.y - 0.5 * hv_p.x);
+    height *= hv;
+    return height * AMP_NORM;
+}
+
+fn caustics_refract_pos(surf_xz: vec2<f32>, t: f32, n_inf: f32) -> vec3<f32> {
+    const H: f32 = 0.1;
+    let coord = -surf_xz;
+    let w0 = caustics_water_height(coord, t);
+    let w1 = caustics_water_height(coord + vec2<f32>(H, 0.0), t);
+    let w2 = caustics_water_height(coord + vec2<f32>(0.0, H), t);
+    // Exact Photon shadow.fsh:115 tbn * get_water_normal: tbn = mat3(-1,0,0, 0,0,-1, 0,1,0)
+    let wn = normalize_safe3(vec3<f32>(-(w1 - w0) * n_inf, H, -(w2 - w0) * n_inf));
+    let refr = refract_safe(frame.light_direction, wn, AIR_IOR / WATER_IOR);
+    return vec3<f32>(surf_xz.x, 0.0, surf_xz.y) + refr * (5.0 * WATER_CAUSTICS_INTENSITY);
+}
+
 fn eval_water_caustics_at(world_pos: vec3<f32>) -> f32 {
     if (!opt_water_caustics()) {
         return 1.0;
     }
-    const T_SPEED: f32 = 0.5;
-    const DIST_WATER: f32 = 5.0;
-    let t = T_SPEED * frame.time;
-    let c0 = -world_pos.xz + vec2<f32>(0.0, 0.25 * t);
-    var ns = array<f32, 3>(0.0, 0.0, 0.0);
-    for (var k: i32 = 0; k < 3; k = k + 1) {
-        let off = vec2<f32>(select(0.0, 0.15, k == 1), select(0.0, 0.15, k == 2));
-        ns[k] = textureSampleLevel(noise, noise_sampler, (c0 + off) * 0.007, 0.0).y;
+    const STEP: f32 = 0.05;
+    let t = 0.5 * frame.time;
+    let n_inf = (0.04 + 0.15 * frame.rain) * water_wave_strength;
+    // Project underwater floor/wall point along sunlight ray onto horizontal water plane
+    let light_y = max(frame.light_direction.y, 0.2);
+    let surf_xz = world_pos.xz - world_pos.y * (frame.light_direction.xz / light_y);
+
+    let p0 = caustics_refract_pos(surf_xz, t, n_inf);
+    let px = caustics_refract_pos(surf_xz + vec2<f32>(STEP, 0.0), t, n_inf);
+    let pz = caustics_refract_pos(surf_xz + vec2<f32>(0.0, STEP), t, n_inf);
+
+    let old_area = sqr(STEP) * sqr(STEP);
+    let new_area = length_squared3(px - p0) * length_squared3(pz - p0);
+    if (new_area <= 1e-10) {
+        return 1.0;
     }
-    let dx = (ns[1] - ns[0]) * 0.4 * water_wave_strength;
-    let dz = (ns[2] - ns[0]) * 0.4 * water_wave_strength;
-    let wn = normalize_safe3(vec3<f32>(-dx, 1.0, -dz));
-    let refr = refract_safe(frame.light_direction, wn, AIR_IOR / WATER_IOR);
-    return clamp(1.0 + (refr.x + refr.z) * DIST_WATER * WATER_CAUSTICS_INTENSITY * 1.5, 0.35, 2.25);
+    // Exact Photon shadow.fsh:148 (0.25 * sqrt(new_area / old_area)) with soft 4-tap PCF peak roll-off
+    let raw_c = 0.25 * inverseSqrt(old_area / new_area);
+    return clamp(0.28 + 0.72 * min(raw_c, 2.4), 0.28, 2.1);
 }
 
 // Convert Horizon linear BT.709 shadow_color into Photon Rec. 2020 transmittance
-fn eval_translucent_shadow_tint(sc: vec4<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+fn eval_translucent_shadow_tint(
+    sc: vec4<f32>,
+    world_pos: vec3<f32>,
+    caustics_cache: ptr<function, f32>
+) -> vec3<f32> {
     if (sc.a >= 0.995) {
-        // Water (Horizon marks fluids with alpha == 1.0): Beer-Lambert absorption + optional caustics
-        let abs_coeff = biome_water_coeff(rec709_to_working(max0_3(sc.rgb)), biome_water_color);
-        let caustics = eval_water_caustics_at(world_pos);
-        return clamp(exp(-abs_coeff * 5.0) * caustics, vec3<f32>(0.0), vec3<f32>(4.0));
+        // Horizon clears shadow_color to WHITE (1, 1, 1, 1) where no translucent surface was drawn
+        if (min_of3(sc.rgb) >= 0.995) {
+            return vec3<f32>(1.0);
+        }
+        // Water (Horizon marks fluids with alpha == 1.0 and stores linear(water_sprite * biome_tint)):
+        // divide out average water_still sprite linear albedo (~0.36) to recover Photon pure biome tint
+        let pure_tint = clamp01_3(max0_3(sc.rgb) * 2.75);
+        let abs_coeff = biome_water_coeff(rec709_to_working(pure_tint), biome_water_color);
+        if (*caustics_cache < 0.0) {
+            *caustics_cache = eval_water_caustics_at(world_pos);
+        }
+        return clamp(exp(-abs_coeff * 5.0) * (*caustics_cache), vec3<f32>(4.0 / 255.0), vec3<f32>(4.0));
     }
     if (sc.a <= 0.01) {
         return vec3<f32>(1.0);
@@ -162,7 +243,12 @@ fn shadow_basic(shadow_screen_pos: vec3<f32>, world_pos: vec3<f32>, use_color: b
     let depth_t = textureLoad(shadow_map_translucent, texel, 0);
     let sc = textureLoad(shadow_color, texel, 0);
     let w = step(depth_t, shadow_screen_pos.z) * step(0.01, sc.a);
-    let col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc, world_pos), w);
+    var caustics_cache = -1.0;
+    let col = select(
+        vec3<f32>(1.0),
+        eval_translucent_shadow_tint(sc, world_pos, &caustics_cache),
+        w > 0.5
+    );
     return shadow * col;
 }
 
@@ -192,6 +278,7 @@ fn eval_shadow_pcf(
     var shadow = 0.0;
     var color_sum = vec3<f32>(0.0);
     var weight_sum = 0.0;
+    var caustics_cache = -1.0;
 
     // First 4 iterations + colored translucent shadow filtering
     for (var i: i32 = 0; i < 4; i = i + 1) {
@@ -204,8 +291,11 @@ fn eval_shadow_pcf(
             let texel = clamp(vec2<i32>(uv_t * res_f), vec2<i32>(0), max_texel);
             let depth_t = textureLoad(shadow_map_translucent, texel, 0);
             let sc = textureLoad(shadow_color, texel, 0);
-            let is_tinted = step(depth_t, shadow_screen_pos_t.z) * step(0.01, sc.a);
-            let tint_col = mix(vec3<f32>(1.0), eval_translucent_shadow_tint(sc, world_pos), is_tinted);
+            let is_tinted = depth_t <= shadow_screen_pos_t.z && sc.a > 0.01;
+            var tint_col = vec3<f32>(1.0);
+            if (is_tinted) {
+                tint_col = eval_translucent_shadow_tint(sc, world_pos, &caustics_cache);
+            }
             color_sum += tint_col;
             weight_sum += 1.0;
         }

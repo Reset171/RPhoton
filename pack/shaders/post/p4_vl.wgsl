@@ -21,7 +21,11 @@ fn vl_shadow_depth_span() -> f32 {
 
 fn vl_translucent_shadow_tint(sc: vec4<f32>) -> vec3<f32> {
     if (sc.a >= 0.995) {
-        let abs_coeff = biome_water_coeff(rec709_to_working(max0_3(sc.rgb)), biome_water_color);
+        if (min_of3(sc.rgb) >= 0.995) {
+            return vec3<f32>(1.0);
+        }
+        let pure_tint = clamp01_3(max0_3(sc.rgb) * 2.75);
+        let abs_coeff = biome_water_coeff(rec709_to_working(pure_tint), biome_water_color);
         return clamp01_3(exp(-abs_coeff * 5.0));
     }
     if (sc.a <= 0.01) {

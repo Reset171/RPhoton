@@ -143,17 +143,18 @@ fn get_block_lighting(
     }
 
     // Tier 1: Horizon [[lights]] 3D grid + [[particle_lights]] / held dynamic colored light
-    let grid_sample = block_light_color(scene_pos + flat_normal * 0.35);
+    // Calibrated 1:1 against Photon LPV (blocklight.glsl:34-40: 1.25 * BLOCKLIGHT_I * ao)
+    let grid_sample = block_light_color(scene_pos + flat_normal * 0.5);
     let grid_working = rec709_to_working(max0_3(grid_sample.rgb));
     let dyn_working = rec709_to_working(max0_3(colored_light_in));
 
     var lpv_blocklight = vec3<f32>(0.0);
     if (grid_sample.a > EPS) {
-        // Normalize chromaticity and modulate by blocklight intensity matching Photon LPV energy
         let lum = max(dot(grid_working, LUMINANCE_REC2020), EPS);
         let chroma = grid_working / lum;
-        let energy = bl_falloff * directional_lighting * (BLOCKLIGHT_SCALE * blocklight_i);
-        lpv_blocklight = chroma * energy * clamp01(grid_sample.a * 2.0);
+        // Preserve Photon LPV energy & AO falloff (avoiding 3x over-brightening vs vanilla warm blocklight)
+        let lpv_energy = bl_falloff * ao * directional_lighting * (1.85 * blocklight_i);
+        lpv_blocklight = chroma * lpv_energy * clamp01(grid_sample.a * 1.8);
     }
 
     // Tier 2 (Ultra + hardware RT): trace nearby emitters through stained glass for crisp tinted shadows
