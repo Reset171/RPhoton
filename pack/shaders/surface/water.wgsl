@@ -385,82 +385,116 @@ fn get_translucent_reflections(
         fresnel = fresnel_dielectric(NoV, f0.x);
     }
 
-    let px_xy = vec2<i32>(screen_pos.xy * frame.resolution);
-    let blue_n = textureLoad(noise, px_xy & vec2<i32>(511), 0).b;
-    let dither = r1_seed(i32(frame.frame_index), blue_n);
-    let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
-
-    var hit_pos = vec3<f32>(0.0);
-    var hit = false;
-    if (opt_environment_reflections()) {
-        hit = raymarch_opaque_depth_revz(
-            screen_pos,
-            view_pos,
-            view_dir,
-            dither,
-            WATER_SSR_STEPS_SMOOTH,
-            WATER_SSR_REFINEMENT,
-            &hit_pos
-        );
-    }
-
     var sky_refl = vec3<f32>(0.0);
     if (sky_reflections) {
         sky_refl = get_translucent_sky_reflection(ray_dir, skylight);
     }
 
+    let scene_pos = world_pos - frame.camera_position;
+    let rt_refl_mode = select(RT_REFL_OFF, opt_rt_reflections_mode(), rt_is_active());
     var radiance = sky_refl;
-    if (hit) {
-        let cam_down = clamp01(1.0 - frame.view_inverse[2].y);
-        let border_fac = mix(0.01, EPS, pow4(cam_down));
-        let border_raw = (hit_pos.x * hit_pos.y - hit_pos.x) * (hit_pos.x * hit_pos.y - hit_pos.y);
-        let border_att = dampen(linear_step(0.0, border_fac, border_raw));
 
-        let hit_uv = clamp01_2(hit_pos.xy);
-        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
-        let hit_t = clamp(vec2<i32>(hit_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
-        var refl_working = rec709_to_working(
-            max0_3(textureLoad(opaque_color, hit_t, 0).rgb)
-        );
+    if (rt_refl_mode != RT_REFL_OFF) {
+        let origin = rt_ray_origin(scene_pos, normal);
+        let reach = clamp(f32(rt_reflection_distance), 16.0, max(frame.ray_distance, 32.0));
+        // Avoid water wave self-intersection while keeping solid terrain, glass/ice optional, and entities
+        let layers = rt_layer_mask(rt_refl_mode == RT_REFL_FULL, !is_water);
+        let hit = trace_layers(origin, ray_dir, reach, layers);
+        if (hit.distance >= 0.0) {
+            var rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+            if (!hit.entity && !hit.translucent) {
+                var h_uv = vec2<f32>(0.0);
+                var hlin_z = 0.0;
+                if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {
+                    let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+                    let od_dims = vec2<f32>(textureDimensions(opaque_depth));
+                    let od_t = clamp(vec2<i32>(h_uv * od_dims), vec2<i32>(0), vec2<i32>(od_dims) - vec2<i32>(1));
+                    let sd = textureLoad(opaque_depth, od_t, 0);
+                    if (sd > 0.0) {
+                        let slin_z = screen_depth_to_linear_z(frame.projection_inverse, sd);
+                        if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
+                            let border_att = rt_screen_border_weight(h_uv);
+                            let hit_t = clamp(vec2<i32>(h_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
+                            let scr_col = rec709_to_working(max0_3(textureLoad(opaque_color, hit_t, 0).rgb));
+                            rt_col = mix(rt_col, scr_col, border_att);
+                        }
+                    }
+                }
+            }
+            radiance = rt_col;
+        }
+    } else {
+        let px_xy = vec2<i32>(screen_pos.xy * frame.resolution);
+        let blue_n = textureLoad(noise, px_xy & vec2<i32>(511), 0).b;
+        let dither = r1_seed(i32(frame.frame_index), blue_n);
+        let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
 
-        if (frame.dimension == 0) {
-            let hit_view = screen_to_view_pos_mat(
-                frame.projection_inverse,
-                hit_pos.xy,
-                hit_pos.z,
-                frame.jitter,
-                true
+        var hit_pos = vec3<f32>(0.0);
+        var hit = false;
+        if (opt_environment_reflections()) {
+            hit = raymarch_opaque_depth_revz(
+                screen_pos,
+                view_pos,
+                view_dir,
+                dither,
+                WATER_SSR_STEPS_SMOOTH,
+                WATER_SSR_REFINEMENT,
+                &hit_pos
             );
-            let hit_world = (frame.view_inverse * vec4<f32>(hit_view, 1.0)).xyz + frame.camera_position;
-            let fog_sh = select(1.0, 1.0 - sqr(max0(dot(frame.light_direction, ray_dir))), opt_vl_fog());
-            let fog_params = unpack_fog_parameters(
-                frame_state_buf[FS_FOG_RAYLEIGH],
-                frame_state_buf[FS_FOG_MIE_SCAT],
-                frame_state_buf[FS_FOG_MIE_EXT]
-            );
-            let af = air_fog_analytic(
-                world_pos,
-                hit_world,
-                false,
-                frame.eye_light_smooth.y,
-                frame.eye_light_smooth.y,
-                fog_sh,
-                frame.render_distance,
-                fog_params,
-                frame.light_direction,
-                frame.sun_direction.y,
-                light_col,
-                ambient_col,
-                frame.rain,
-                frame.blindness,
-                frame.darkness_factor,
-                sea_level,
-                overworld_fog_intensity
-            );
-            refl_working = refl_working * af.transmittance + af.scattering;
         }
 
-        radiance = mix(sky_refl, refl_working, border_att);
+        if (hit) {
+            let cam_down = clamp01(1.0 - frame.view_inverse[2].y);
+            let border_fac = mix(0.01, EPS, pow4(cam_down));
+            let border_raw = (hit_pos.x * hit_pos.y - hit_pos.x) * (hit_pos.x * hit_pos.y - hit_pos.y);
+            let border_att = dampen(linear_step(0.0, border_fac, border_raw));
+
+            let hit_uv = clamp01_2(hit_pos.xy);
+            let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+            let hit_t = clamp(vec2<i32>(hit_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
+            var refl_working = rec709_to_working(
+                max0_3(textureLoad(opaque_color, hit_t, 0).rgb)
+            );
+
+            if (frame.dimension == 0) {
+                let hit_view = screen_to_view_pos_mat(
+                    frame.projection_inverse,
+                    hit_pos.xy,
+                    hit_pos.z,
+                    frame.jitter,
+                    true
+                );
+                let hit_world = (frame.view_inverse * vec4<f32>(hit_view, 1.0)).xyz + frame.camera_position;
+                let fog_sh = select(1.0, 1.0 - sqr(max0(dot(frame.light_direction, ray_dir))), opt_vl_fog());
+                let fog_params = unpack_fog_parameters(
+                    frame_state_buf[FS_FOG_RAYLEIGH],
+                    frame_state_buf[FS_FOG_MIE_SCAT],
+                    frame_state_buf[FS_FOG_MIE_EXT]
+                );
+                let af = air_fog_analytic(
+                    world_pos,
+                    hit_world,
+                    false,
+                    frame.eye_light_smooth.y,
+                    frame.eye_light_smooth.y,
+                    fog_sh,
+                    frame.render_distance,
+                    fog_params,
+                    frame.light_direction,
+                    frame.sun_direction.y,
+                    light_col,
+                    ambient_col,
+                    frame.rain,
+                    frame.blindness,
+                    frame.darkness_factor,
+                    sea_level,
+                    overworld_fog_intensity
+                );
+                refl_working = refl_working * af.transmittance + af.scattering;
+            }
+
+            radiance = mix(sky_refl, refl_working, border_att);
+        }
     }
 
     let albedo_tint = select(vec3<f32>(1.0), mat.albedo, mat.is_hardcoded_metal);

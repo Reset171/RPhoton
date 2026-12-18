@@ -376,9 +376,57 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
     );
 
     if (is_water) {
-        // Exact Photon c1_blend_layers refraction + behind-water analytic fog + water composite
+        // RT physical Snell refraction + screen reuse fallback (with Photon analytic water/air fog)
         var refr_uv = input.screen;
-        if (refraction_mode != REFRACTION_OFF) {
+        var rt_refr_col = vec3<f32>(0.0);
+        var use_rt_refr_col = false;
+        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+        var refr_back_world = back_world_pos;
+        var refr_back_is_sky = back_is_sky;
+
+        if (refraction_mode != REFRACTION_OFF && rt_is_active() && opt_rt_refraction()) {
+            let eta = select(AIR_IOR / WATER_IOR, WATER_IOR / AIR_IOR, frame.eye_in == 1u);
+            let refr_dir = refract(world_dir, normal, eta);
+            if (dot(refr_dir, refr_dir) > 0.01) {
+                let refr_origin = scene_pos - flat_normal * 0.025;
+                let reach = clamp(f32(rt_reflection_distance), 16.0, min(max(frame.ray_distance, 32.0), 128.0));
+                let layers = rt_layer_mask(opt_rt_reflections_mode() == RT_REFL_FULL, false);
+                let hit = trace_layers(refr_origin, refr_dir, reach, layers);
+                if (hit.distance >= 0.0) {
+                    refr_back_world = hit.position + frame.camera_position;
+                    refr_back_is_sky = false;
+                    var used_screen = false;
+                    if (!hit.entity) {
+                        var h_uv = vec2<f32>(0.0);
+                        var hlin_z = 0.0;
+                        if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {
+                            let cand_t = clamp(vec2<i32>(h_uv * full_dims_f), vec2<i32>(0), max_t);
+                            let depth_refr = textureLoad(opaque_depth, cand_t, 0);
+                            if (depth_refr > 0.0 && depth_refr <= front_depth) {
+                                let slin_z = screen_depth_to_linear_z(frame.projection_inverse, depth_refr);
+                                if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
+                                    refr_uv = h_uv;
+                                    used_screen = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!used_screen) {
+                        var dv = 0.0;
+                        if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
+                            dv = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
+                        }
+                        rt_refr_col = rt_eval_hit_radiance(hit, dv, opt_rt_block_lights());
+                        use_rt_refr_col = true;
+                    }
+                } else {
+                    refr_back_world = frame.camera_position + refr_dir * frame.render_distance;
+                    refr_back_is_sky = true;
+                    rt_refr_col = get_translucent_sky_reflection(refr_dir, light_levels.y);
+                    use_rt_refr_col = true;
+                }
+            }
+        } else if (refraction_mode != REFRACTION_OFF) {
             let cand_uv = input.screen + normal_tangent.xy * rcp(max(view_dist, 1.0))
                 * min(layer_dist, 8.0) * (0.1 * REFRACTION_INTENSITY);
             let cand_t = clamp(vec2<i32>(clamp01_2(cand_uv) * full_dims_f), vec2<i32>(0), max_t);
@@ -388,16 +436,15 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
             }
         }
 
-        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
         let refr_t = clamp(
             vec2<i32>(clamp01_2(refr_uv) * vec2<f32>(oc_dims)),
             vec2<i32>(0),
             oc_dims - vec2<i32>(1)
         );
-        var bg_working = rec709_to_working(
+        let orig_working = rec709_to_working(
             max0_3(textureLoad(opaque_color, refr_t, 0).rgb)
         );
-        let orig_working = bg_working;
+        var bg_working = select(orig_working, rt_refr_col, use_rt_refr_col);
 
         if (frame.dimension == 0) {
             let fog_params = unpack_fog_parameters(
@@ -407,8 +454,8 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
             );
             let af_behind = air_fog_analytic(
                 world_pos,
-                back_world_pos,
-                back_is_sky,
+                refr_back_world,
+                refr_back_is_sky,
                 frame.eye_light_smooth.y,
                 frame.eye_light_smooth.y,
                 1.0,

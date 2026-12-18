@@ -184,6 +184,7 @@ fn post(input: PostInput) -> vec4<f32> {
                     input.pixel,
                     vec3<f32>(input.uv, input.depth),
                     view_pos,
+                    scene_pos,
                     surf.normal,
                     world_dir,
                     roughness,

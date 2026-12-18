@@ -209,3 +209,108 @@ fn rt_eval_shadow_map_vis(scene_pos: vec3<f32>, hit_normal: vec3<f32>, skylight:
     }
     return textureSampleCompareLevel(shadow_map, shadow_sampler, p.xy, clamp01(p.z));
 }
+
+fn rt_apply_reflection_fog(
+    refl_working: vec3<f32>,
+    origin_scene: vec3<f32>,
+    hit_scene: vec3<f32>,
+    ray_dir: vec3<f32>
+) -> vec3<f32> {
+    if (frame.dimension != 0) {
+        return refl_working;
+    }
+    let origin_world = origin_scene + frame.camera_position;
+    let hit_world = hit_scene + frame.camera_position;
+    let fog_sh = select(1.0, 1.0 - sqr(max0(dot(frame.light_direction, ray_dir))), opt_vl_fog());
+    let fog_params = unpack_fog_parameters(
+        frame_state_buf[FS_FOG_RAYLEIGH],
+        frame_state_buf[FS_FOG_MIE_SCAT],
+        frame_state_buf[FS_FOG_MIE_EXT]
+    );
+    let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+    let ambient_col = select(
+        textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+        sky_sh_buf[9].rgb,
+        sh_skylight
+    );
+    let af = air_fog_analytic(
+        origin_world,
+        hit_world,
+        false,
+        frame.eye_light_smooth.y,
+        frame.eye_light_smooth.y,
+        fog_sh,
+        frame.render_distance,
+        fog_params,
+        frame.light_direction,
+        frame.sun_direction.y,
+        light_col,
+        ambient_col,
+        frame.rain,
+        frame.blindness,
+        frame.darkness_factor,
+        sea_level,
+        overworld_fog_intensity
+    );
+    return refl_working * af.transmittance + af.scattering;
+}
+
+// Compute physically shaded reflection/refraction radiance for a RayHit in Rec.2020 working space.
+fn rt_eval_traced_hit(
+    hit: RayHit,
+    origin_scene: vec3<f32>,
+    ray_dir: vec3<f32>,
+    sky_refl: vec3<f32>
+) -> vec3<f32> {
+    if (hit.translucent && !hit.entity) {
+        if (hit.fluid == 1u) {
+            let w_alb = rec709_to_working(max0_3(hit.albedo.rgb * hit.tint.rgb));
+            let amb = rt_eval_hit_sky_ambient(hit.normal, clamp01(hit.light.y), 1.0);
+            let fres = fresnel_dielectric(clamp01(dot(-ray_dir, hit.normal)), 0.02).x;
+            let w_col = mix(w_alb * amb * 0.35, sky_refl, fres);
+            return rt_apply_reflection_fog(w_col, origin_scene, hit.position, ray_dir);
+        }
+        var glass_vis = 0.0;
+        if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
+            glass_vis = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
+        }
+        let glass_lit = rt_eval_hit_radiance(hit, glass_vis, false);
+        let glass_tint = rec709_to_working(max0_3(hit.albedo.rgb * hit.tint.rgb));
+        let alpha = clamp(hit.albedo.a, 0.08, 0.92);
+        let pass_tint = mix(vec3<f32>(1.0), glass_tint, alpha);
+        let combined = sky_refl * pass_tint + glass_lit * alpha;
+        return rt_apply_reflection_fog(combined, origin_scene, hit.position, ray_dir);
+    }
+
+    var direct_vis = 0.0;
+    if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {
+        direct_vis = rt_eval_shadow_map_vis(hit.position, hit.normal, hit.light.y);
+    }
+    let rad = rt_eval_hit_radiance(hit, direct_vis, opt_rt_block_lights());
+    return rt_apply_reflection_fog(rad, origin_scene, hit.position, ray_dir);
+}
+
+fn rt_project_screen_pos(
+    scene_pos: vec3<f32>,
+    scr_uv_out: ptr<function, vec2<f32>>,
+    lin_z_out: ptr<function, f32>
+) -> bool {
+    let h_view = (frame.view * vec4<f32>(scene_pos, 1.0)).xyz;
+    if (h_view.z >= -0.05) {
+        return false;
+    }
+    let h_scr = view_to_screen_pos_mat(frame.projection, h_view, frame.jitter, true);
+    if (any(h_scr.xy < vec2<f32>(0.01)) || any(h_scr.xy > vec2<f32>(0.99))) {
+        return false;
+    }
+    *scr_uv_out = h_scr.xy;
+    *lin_z_out = -h_view.z;
+    return true;
+}
+
+fn rt_screen_border_weight(uv: vec2<f32>) -> f32 {
+    let cam_down = clamp01(1.0 - frame.view_inverse[2].y);
+    let border_fac = mix(0.03, 0.005, pow4(cam_down));
+    let border_raw = (uv.x * uv.y - uv.x) * (uv.x * uv.y - uv.y);
+    return dampen(linear_step(0.0, border_fac, border_raw));
+}
