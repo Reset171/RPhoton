@@ -4,6 +4,12 @@
 // 2. Computes per-frame time, biome, weather, sun/moon/direct/ambient/aurora colors,
 //    and CloudsParameters into frame_state_buf for all subsequent passes.
 
+fn smooth_biome_scalar(prev: f32, goal: f32, dt: f32, hl_up: f32, hl_down: f32) -> f32 {
+    let hl = select(hl_down, hl_up, goal > prev);
+    let alpha = clamp01(1.0 - exp2(-max0(dt) / max(hl, 1e-4)));
+    return mix(prev, goal, alpha);
+}
+
 fn compute(input: ComputeInput) {
     if (!input.in_bounds) {
         return;
@@ -33,7 +39,7 @@ fn compute(input: ComputeInput) {
         let daylight_cycle_on = select(0.0, 1.0, prev_valid && ts.world_age > prev_world_age && age_delta < 1.0);
         let world_age_jumped = select(0.0, 1.0, prev_valid && age_delta > 1.0);
 
-        let bs = compute_biome_state(
+        let bs_raw = compute_biome_state(
             frame.temperature,
             frame.downfall,
             frame.precipitation,
@@ -43,6 +49,30 @@ fn compute(input: ComputeInput) {
             frame.sky_color,
             sea_level
         );
+        // Smooth biome weights matching Photon shaders.properties smooth(..., 30, 30) / (5, 2) / (10, 10)
+        // Snap immediately on load, reset, teleport, or zero delta_time.
+        var bs = bs_raw;
+        let can_smooth = prev_valid && frame.delta_time > 0.0 && frame.reset_reasons == 0u;
+        if (can_smooth) {
+            let dt = frame.delta_time;
+            let pw0 = frame_state_buf[FS_BIOME_W0];
+            let pw1 = frame_state_buf[FS_BIOME_W1];
+            let pm = frame_state_buf[FS_BIOME_MISC];
+            let pc = frame_state_buf[FS_BIOME_CLIMATE];
+            bs.arid = smooth_biome_scalar(pw0.y, bs_raw.arid, dt, 30.0, 30.0);
+            bs.snowy = smooth_biome_scalar(pw0.z, bs_raw.snowy, dt, 30.0, 30.0);
+            bs.taiga = smooth_biome_scalar(pw0.w, bs_raw.taiga, dt, 30.0, 30.0);
+            bs.jungle = smooth_biome_scalar(pw1.x, bs_raw.jungle, dt, 30.0, 30.0);
+            bs.swamp = smooth_biome_scalar(pw1.y, bs_raw.swamp, dt, 30.0, 30.0);
+            bs.cave = smooth_biome_scalar(pw1.z, bs_raw.cave, dt, 5.0, 2.0);
+            bs.pale_garden = smooth_biome_scalar(pw1.w, bs_raw.pale_garden, dt, 10.0, 10.0);
+            bs.temperate = clamp01(1.0 - bs.arid - bs.snowy - bs.taiga - bs.jungle - bs.swamp - bs.pale_garden);
+            bs.may_rain = smooth_biome_scalar(pm.x, bs_raw.may_rain, dt, 30.0, 30.0);
+            bs.may_snow = smooth_biome_scalar(pm.y, bs_raw.may_snow, dt, 30.0, 30.0);
+            bs.desert_sandstorm = smooth_biome_scalar(pm.z, bs_raw.desert_sandstorm, dt, 60.0, 30.0);
+            bs.temperature_norm = smooth_biome_scalar(pc.x, bs_raw.temperature_norm, dt, 1000.0, 1000.0);
+            bs.humidity_norm = smooth_biome_scalar(pc.y, bs_raw.humidity_norm, dt, 1000.0, 1000.0);
+        }
         let w = compute_weather(
             ts.world_age,
             ts.sunrise,

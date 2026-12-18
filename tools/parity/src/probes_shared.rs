@@ -529,3 +529,60 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let w = runner.run_wgsl(&wgsl, &inputs).expect("WGSL weather probe");
     assert_parity("shared/time+weather", &g, &w, 1e-5, 8);
 }
+
+#[test]
+fn probe_biome_classification_and_ao_meta_ssrt() {
+    let runner = GpuParityRunner::new().expect("wgpu parity runner");
+    // Each vec4 = (temperature, downfall, precipitation_f, sky_r_over_b)
+    let inputs: Vec<Vec4f> = [
+        [0.80, 0.90, 1.0, 0.20], // 0: swamp / mangrove_swamp (blue sky #78a7ff)
+        [0.95, 0.90, 1.0, 0.20], // 1: jungle / bamboo_jungle
+        [0.95, 0.80, 1.0, 0.20], // 2: sparse_jungle
+        [0.90, 1.00, 1.0, 0.20], // 3: mushroom_fields -> temperate
+        [0.70, 0.80, 1.0, 1.00], // 4: pale_garden (grey sky #b9b9b9)
+        [0.70, 0.80, 1.0, 0.20], // 5: forest / dark_forest -> temperate
+        [0.25, 0.80, 1.0, 0.22], // 6: taiga
+        [-0.50, 0.40, 2.0, 0.24], // 7: snowy_taiga -> taiga
+        [0.00, 0.50, 2.0, 0.22], // 8: snowy_plains -> snowy
+        [2.00, 0.00, 0.0, 0.16], // 9: desert / badlands -> arid
+        [0.80, 0.40, 1.0, 0.20], // 10: plains -> temperate
+    ]
+    .into_iter()
+    .map(|v| Vec4f { v })
+    .collect();
+    let shared = load_shared_wgsl(&["constants.wgsl", "math.wgsl", "noise.wgsl", "space.wgsl", "time_weather.wgsl"]);
+    let wgsl = format!(
+        r#"{shared}
+@group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if i >= arrayLength(&in_buf) {{ return; }}
+    let x = in_buf[i];
+    let sky = vec3<f32>(x.w, 0.45, 1.0);
+    let bs = compute_biome_state(x.x, x.y, u32(x.z + 0.5), 0.0, 70.0, 1.0, sky, 63.0);
+    let cat_id = bs.temperate * 0.0 + bs.arid * 1.0 + bs.snowy * 2.0 + bs.taiga * 3.0
+        + bs.jungle * 4.0 + bs.swamp * 5.0 + bs.pale_garden * 6.0;
+    let packed = pack_ao_meta_ssrt(180.5 + f32(i) * 12.25, 6.5, 0.25 + f32(i) * 0.06, (i & 1u) == 0u);
+    let u = unpack_ao_meta_ssrt(packed);
+    out_buf[i] = vec4<f32>(cat_id, u.x, u.z, u.w);
+}}"#
+    );
+    let out = runner.run_wgsl(&wgsl, &inputs).expect("WGSL biome + ao_meta_ssrt probe");
+    let expected_cats = [5.0, 4.0, 4.0, 0.0, 6.0, 0.0, 3.0, 3.0, 2.0, 1.0, 0.0];
+    for (idx, (got, &exp_cat)) in out.iter().zip(expected_cats.iter()).enumerate() {
+        let g = got.v;
+        assert!(
+            (g[0] - exp_cat).abs() < 1e-4,
+            "biome case {idx}: expected category {exp_cat}, got {}",
+            g[0]
+        );
+        let exp_z = 180.5 + (idx as f32) * 12.25;
+        let exp_vis = 0.25 + (idx as f32) * 0.06;
+        let exp_valid = if idx % 2 == 0 { 1.0 } else { 0.0 };
+        assert!((g[1] - exp_z).abs() < 0.05, "ao_meta z case {idx}: got {}", g[1]);
+        assert!((g[2] - exp_vis).abs() < 0.015, "ao_meta ssrt_vis case {idx}: got {}", g[2]);
+        assert!((g[3] - exp_valid).abs() < 1e-4, "ao_meta ssrt_valid case {idx}: got {}", g[3]);
+    }
+}

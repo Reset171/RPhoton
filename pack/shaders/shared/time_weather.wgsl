@@ -94,21 +94,33 @@ fn compute_biome_state(
     let may_rain = select(0.0, 1.0, precipitation == 1u);
     let may_snow = select(0.0, 1.0, precipitation == 2u);
 
-    // Biome classification matching vanilla MC biome climate table:
+    // Biome classification matching vanilla MC biome climate table & Iris CAT_* categories:
     // - Arid (desert/badlands/savanna): precipitation == 0 && temperature >= 1.0
-    // - Snowy (icy/snowy): precipitation == 2 || temperature < 0.15
-    // - Taiga: 0.15 <= temperature <= 0.35 && precipitation == 1
-    // - Jungle: temperature >= 0.90 && downfall >= 0.85 && precipitation == 1
-    // - Swamp: 0.75 <= temperature <= 0.85 && downfall >= 0.85 && greenish/desaturated sky
+    // - Taiga (taiga/old_growth_*_taiga: T 0.25..0.30, D 0.8; snowy_taiga: T -0.5, D 0.4)
+    // - Snowy (snowy_plains/ice_spikes/frozen_*): precipitation == 2 || temperature < 0.15
+    // - Jungle (jungle/bamboo_jungle/sparse_jungle: T 0.95, D 0.8..0.9; excludes mushroom_fields T 0.9)
+    // - Swamp (swamp & mangrove_swamp: T 0.8, D 0.9 — regular blue sky #78a7ff, unique climate pair)
+    // - Pale Garden (T 0.7, D 0.8 with desaturated grey sky #b9b9b9 vs forest blue sky #79a6ff)
     let arid = select(0.0, 1.0, precipitation == 0u && temperature >= 1.0);
-    let snowy = select(0.0, 1.0, arid < 0.5 && (precipitation == 2u || temperature < 0.15));
-    let taiga = select(0.0, 1.0, arid < 0.5 && snowy < 0.5 && temperature <= 0.35 && downfall >= 0.4);
-    let jungle = select(0.0, 1.0, arid < 0.5 && snowy < 0.5 && temperature >= 0.90 && downfall >= 0.85);
-    let is_swamp_climate = arid < 0.5 && snowy < 0.5 && jungle < 0.5
-        && temperature >= 0.75 && temperature <= 0.85 && downfall >= 0.85;
-    let swamp_tint = sky_color.g > sky_color.b * 0.92;
-    let swamp = select(0.0, 1.0, is_swamp_climate && swamp_tint);
-    let pale_garden = 0.0;
+    let is_taiga = (temperature >= 0.22 && temperature <= 0.35 && downfall >= 0.75)
+        || (temperature <= -0.45 && downfall >= 0.35 && downfall <= 0.45);
+    let taiga = select(0.0, 1.0, arid < 0.5 && is_taiga);
+    let snowy = select(0.0, 1.0, arid < 0.5 && taiga < 0.5 && (precipitation == 2u || temperature < 0.15));
+    let jungle = select(
+        0.0,
+        1.0,
+        arid < 0.5 && taiga < 0.5 && snowy < 0.5 && temperature >= 0.92 && downfall >= 0.75
+    );
+    let swamp = select(
+        0.0,
+        1.0,
+        arid < 0.5 && taiga < 0.5 && snowy < 0.5 && jungle < 0.5
+            && temperature >= 0.75 && temperature <= 0.85 && downfall >= 0.85
+    );
+    let is_pale_climate = arid < 0.5 && taiga < 0.5 && snowy < 0.5 && jungle < 0.5 && swamp < 0.5
+        && temperature >= 0.65 && temperature <= 0.75 && downfall >= 0.75 && downfall <= 0.85;
+    let pale_grey_sky = sky_color.b > 1e-4 && sky_color.r > sky_color.b * 0.75;
+    let pale_garden = select(0.0, 1.0, is_pale_climate && pale_grey_sky);
     let temperate = clamp01(1.0 - arid - snowy - taiga - jungle - swamp - pale_garden);
 
     let is_desert_or_mesa = precipitation == 0u && temperature >= 1.9;
