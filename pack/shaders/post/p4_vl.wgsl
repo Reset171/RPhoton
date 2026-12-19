@@ -414,7 +414,7 @@ fn compute(input: ComputeInput) {
         return;
     }
 
-    if (!opt_vl_fog()) {
+    if (!opt_vl_fog() && !bloomy_fog) {
         textureStore(vl_scat, fog_texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         textureStore(vl_trans, fog_texel, vec4<f32>(1.0, 1.0, 1.0, 1.0));
         return;
@@ -458,6 +458,58 @@ fn compute(input: ComputeInput) {
         } else {
             ambient_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
         }
+    }
+
+    if (!opt_vl_fog()) {
+        // Volumetric fog disabled, but bloomy_fog is enabled: compute analytic bloomy fog weight
+        // (1:1 with Photon c1_blend_layers.fsh:451-514) without running the volumetric raymarch.
+        var bf_alpha = 1.0;
+        let world_dir = normalize_safe3(world_end - world_start);
+        if (frame.eye_in == 1u) {
+            let LoV = dot(world_dir, frame.light_direction);
+            let wf = water_fog_simple(
+                light_col,
+                ambient_col,
+                water_base_absorption_coeff(),
+                vec2<f32>(0.0, frame.eye_light_smooth.y),
+                view_dist,
+                LoV,
+                15.0 * frame.eye_light_smooth.y,
+                blocklight_i
+            );
+            bf_alpha = sqrt(clamp01(dot(wf.transmittance, vec3<f32>(1.0 / 3.0))));
+        } else if (frame.dimension == -1) {
+            bf_alpha = spherical_fog(view_dist, 0.0, 0.0025 * nether_fog_intensity) * 0.33 + 0.67;
+        } else if (frame.dimension == 0) {
+            let fog_params = unpack_fog_parameters(
+                frame_state_buf[FS_FOG_RAYLEIGH],
+                frame_state_buf[FS_FOG_MIE_SCAT],
+                frame_state_buf[FS_FOG_MIE_EXT]
+            );
+            let af = air_fog_analytic(
+                world_start,
+                world_end,
+                is_sky,
+                frame.eye_light_smooth.y,
+                frame.eye_light_smooth.y,
+                1.0,
+                frame.render_distance,
+                fog_params,
+                frame.light_direction,
+                frame.sun_direction.y,
+                light_col,
+                ambient_col,
+                frame.rain,
+                frame.blindness,
+                frame.darkness_factor,
+                sea_level,
+                overworld_fog_intensity
+            );
+            bf_alpha = clamp01(dot(af.transmittance, LUMINANCE_REC2020));
+        }
+        textureStore(vl_scat, fog_texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(vl_trans, fog_texel, vec4<f32>(1.0, 1.0, 1.0, bf_alpha));
+        return;
     }
 
     var res = FogResult(vec3<f32>(0.0), vec3<f32>(1.0));

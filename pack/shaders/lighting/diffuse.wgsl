@@ -119,6 +119,13 @@ fn get_block_lighting(
     let mc_blocklight = (bl_falloff * directional_lighting) * (BLOCKLIGHT_SCALE * bl_color);
 
     if (!opt_colored_lights() && !opt_rt_block_lights()) {
+        if (handheld_lighting) {
+            let dyn_working = rec709_to_working(max0_3(colored_light_in));
+            if (max_of3(dyn_working) > EPS) {
+                let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
+                return mc_blocklight + dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting * dark_mul);
+            }
+        }
         return mc_blocklight;
     }
 
@@ -263,7 +270,7 @@ fn get_diffuse_lighting(
         let light_color = frame_state_buf[FS_LIGHT_DIRECT].rgb;
         let use_vps = opt_shadow_vps();
 
-        if (shadows || opt_shadow_ssrt()) {
+        if (shadows) {
             var diffuse = vec3<f32>(
                 lift(max0(NoL), 0.25 * rcp(max(shading_strength, 0.01)))
                 * (1.0 - 0.5 * mat.sss_amount)

@@ -131,6 +131,16 @@ fn post(input: PostInput) -> vec4<f32> {
             );
         }
 
+        // Preserve depthless overlays drawn over [sky] after opaque_color capture
+        // (rain, snow, particles, lightning bolts, world border) before common_fog & Purkinje.
+        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+        let oc_px = clamp(vec2<i32>(floor(input.pixel)), vec2<i32>(0), oc_dims - vec2<i32>(1));
+        let opaque_lin709 = max0_3(textureLoad(opaque_color, oc_px, 0).rgb);
+        let overlay_lin709 = max0_3(input.color.rgb) - opaque_lin709;
+        if (max_of3(abs(overlay_lin709)) > 1e-4) {
+            color_working = max0_3(color_working + rec709_to_working(overlay_lin709));
+        }
+
         let cf_sky = eval_common_fog(
             frame.render_distance,
             true,
@@ -228,8 +238,8 @@ fn post(input: PostInput) -> vec4<f32> {
                     color_working,
                     world_dir,
                     rb_dist,
-                    frame.sun_direction,
-                    frame_state_buf[FS_LIGHT_SUN].rgb,
+                    frame.light_direction,
+                    light_col,
                     rb_amt
                 );
             }

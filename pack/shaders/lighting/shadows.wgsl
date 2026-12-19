@@ -137,16 +137,16 @@ fn caustics_refract_pos(surf_xz: vec2<f32>, t: f32, n_inf: f32) -> vec3<f32> {
     return vec3<f32>(surf_xz.x, 0.0, surf_xz.y) + refr * (5.0 * WATER_CAUSTICS_INTENSITY);
 }
 
-fn eval_water_caustics_at(world_pos: vec3<f32>) -> f32 {
+fn eval_water_caustics_at(world_pos: vec3<f32>, water_ray_dist: f32) -> f32 {
     if (!opt_water_caustics()) {
         return 1.0;
     }
     const STEP: f32 = 0.05;
     let t = 0.5 * frame.time;
     let n_inf = (0.04 + 0.15 * frame.rain) * water_wave_strength;
-    // Project underwater floor/wall point along sunlight ray onto horizontal water plane
-    let light_y = max(frame.light_direction.y, 0.2);
-    let surf_xz = world_pos.xz - world_pos.y * (frame.light_direction.xz / light_y);
+    // Project underwater point along sunlight ray onto the actual water surface (independent of absolute Y)
+    let surf_pos = world_pos + frame.light_direction * clamp(water_ray_dist, 0.0, 64.0);
+    let surf_xz = surf_pos.xz;
 
     let p0 = caustics_refract_pos(surf_xz, t, n_inf);
     let px = caustics_refract_pos(surf_xz + vec2<f32>(STEP, 0.0), t, n_inf);
@@ -166,6 +166,7 @@ fn eval_water_caustics_at(world_pos: vec3<f32>) -> f32 {
 fn eval_translucent_shadow_tint(
     sc: vec4<f32>,
     world_pos: vec3<f32>,
+    water_ray_dist: f32,
     caustics_cache: ptr<function, f32>
 ) -> vec3<f32> {
     if (sc.a >= 0.995) {
@@ -178,7 +179,7 @@ fn eval_translucent_shadow_tint(
         let pure_tint = clamp01_3(max0_3(sc.rgb) * 2.75);
         let abs_coeff = biome_water_coeff(rec709_to_working(pure_tint), biome_water_color);
         if (*caustics_cache < 0.0) {
-            *caustics_cache = eval_water_caustics_at(world_pos);
+            *caustics_cache = eval_water_caustics_at(world_pos, water_ray_dist);
         }
         return clamp(exp(-abs_coeff * 5.0) * (*caustics_cache), vec3<f32>(4.0 / 255.0), vec3<f32>(4.0));
     }
@@ -243,10 +244,11 @@ fn shadow_basic(shadow_screen_pos: vec3<f32>, world_pos: vec3<f32>, use_color: b
     let depth_t = textureLoad(shadow_map_translucent, texel, 0);
     let sc = textureLoad(shadow_color, texel, 0);
     let w = step(depth_t, shadow_screen_pos.z) * step(0.01, sc.a);
+    let water_ray_dist = abs(shadow_screen_pos.z - depth_t) * shadow_depth_span_blocks();
     var caustics_cache = -1.0;
     let col = select(
         vec3<f32>(1.0),
-        eval_translucent_shadow_tint(sc, world_pos, &caustics_cache),
+        eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache),
         w > 0.5
     );
     return shadow * col;
@@ -294,7 +296,8 @@ fn eval_shadow_pcf(
             let is_tinted = depth_t <= shadow_screen_pos_t.z && sc.a > 0.01;
             var tint_col = vec3<f32>(1.0);
             if (is_tinted) {
-                tint_col = eval_translucent_shadow_tint(sc, world_pos, &caustics_cache);
+                let water_ray_dist = abs(shadow_screen_pos_t.z - depth_t) * shadow_depth_span_blocks();
+                tint_col = eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache);
             }
             color_sum += tint_col;
             weight_sum += 1.0;
@@ -467,7 +470,7 @@ fn get_filtered_shadows(
         } else {
             rt_sh = state.tint;
             if (state.in_water && opt_water_caustics()) {
-                rt_sh *= eval_water_caustics_at(world_pos);
+                rt_sh *= eval_water_caustics_at(world_pos, 5.0);
             }
             if (NoL <= 1e-3 && sss_amount > EPS) {
                 rt_sss_depth = 0.25;

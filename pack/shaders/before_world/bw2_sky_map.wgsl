@@ -20,10 +20,8 @@ fn compute(input: ComputeInput) {
         } else if (y == 1u) {
             var amb = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
             if (frame.dimension != -1 && frame.dimension != 1) {
-                let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
-                let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
-                let aurora_lit = mix(aurora_bot_amt.rgb, aurora_top, 0.25) * aurora_bot_amt.w;
-                amb = compute_overworld_sky_color() + AURORA_CLOUD_LIGHTING * aurora_lit;
+                // compute_overworld_sky_color() already adds AURORA_CLOUD_LIGHTING once (1:1 Photon d0_sky_map.vsh)
+                amb = compute_overworld_sky_color();
             }
             textureStore(sky_map, texel, vec4<f32>(max0_3(amb), 1.0));
         } else {
@@ -106,8 +104,8 @@ fn compute(input: ComputeInput) {
         );
 
         // Apply analytic fog over sky_map (1:1 with Photon d0_sky_map.fsh:160-170)
-        let aurora_lit = mix(aurora_bot_amt.rgb, aurora_top, 0.25) * aurora_bot_amt.w;
-        let sky_amb = sky_col + AURORA_CLOUD_LIGHTING * aurora_lit;
+        // sky_col already includes AURORA_CLOUD_LIGHTING from compute_overworld_sky_color().
+        let sky_amb = sky_col;
         let direct_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
         let fog_params = unpack_fog_parameters(
             frame_state_buf[FS_FOG_RAYLEIGH],

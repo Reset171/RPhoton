@@ -271,6 +271,9 @@ fn reproject_world_pos_mat(
     apply_jitter: bool
 ) -> vec3<f32> {
     let prev_clip = prev_view_proj * vec4<f32>(scene_pos + camera_motion, 1.0);
+    if (prev_clip.w <= 1e-5) {
+        return vec3<f32>(-2.0, -2.0, -1.0);
+    }
     var ndc = prev_clip.xyz / prev_clip.w;
     if (apply_jitter) {
         ndc = vec3<f32>(ndc.xy + prev_jitter, ndc.z);

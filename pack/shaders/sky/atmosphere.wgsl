@@ -252,7 +252,7 @@ fn get_nether_ambient_color(fog_color_linear709: vec3<f32>, use_biome: bool, net
         // Horizon API 0.2 decodes frame.fog_color with pow(c, 2.2); Photon uses srgb_eotf_inv(fogColor).
         // Recover gamma first so dark Nether fog matches Photon's sRGB linear segment 1:1.
         let fog_srgb = pow(clamp01_3(fog_color_linear709), vec3<f32>(1.0 / 2.2));
-        var nc = from_srgb(fog_srgb);
+        var nc = srgb_eotf_inv(fog_srgb) * REC709_TO_REC2020;
         nc /= max(dot(nc, LUMINANCE_REC2020), EPS);
         nc = mix(vec3<f32>(1.0), nc, NETHER_S);
         return nc * (0.05 * nether_i_val);

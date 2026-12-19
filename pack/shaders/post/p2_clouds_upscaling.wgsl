@@ -2,7 +2,7 @@
 // Full-resolution temporal upscaling, layer-velocity reprojection, reversed-Z disocclusion,
 // and Hybrid Reconstruction Antialiasing neighborhood clamping for clouds.
 // Writes `clouds_history` (scale = 1.0) and `clouds_data` (scale = 0.5: x=apparent_dist,
-// y=pixel_age, z=ambient_scattering, w=max_2x2_reversed_depth for next-frame disocclusion).
+// y=pixel_age, z=ambient_scattering, w=min_2x2_reversed_depth for next-frame disocclusion).
 // Ported 1:1 from Photon Shaders program/d2_clouds_upscaling.fsh.
 
 fn min5_v4(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32>, e: vec4<f32>) -> vec4<f32> {
@@ -62,18 +62,19 @@ fn compute(input: ComputeInput) {
         && ((input.cell.x >> 1u) < half_dims.x) && ((input.cell.y >> 1u) < half_dims.y);
     let half_texel = vec2<i32>(i32(input.cell.x >> 1u), i32(input.cell.y >> 1u));
 
-    // Reversed-Z 2x2 maximum (closest) depth for next frame's disocclusion check
-    var max_depth_2x2 = 0.0;
+    // Reversed-Z 2x2 minimum (farthest) depth: 0.0 if any pixel in the 2x2 quad sees sky,
+    // preventing permanent disocclusion halos along terrain/foliage silhouettes.
+    var min_depth_2x2 = 0.0;
     if (write_half) {
         let g_uv = (vec2<f32>(dst_texel) + vec2<f32>(1.0)) / full_dims_f;
         let d2x2 = textureGather(opaque_depth, nearest_sampler, g_uv);
-        max_depth_2x2 = max_of4(d2x2);
+        min_depth_2x2 = min_of4(d2x2);
     }
 
     if (frame.dimension == -1 || frame.dimension == 1) {
         textureStore(clouds_history, dst_texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         if (write_half) {
-            textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, max_depth_2x2));
+            textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, min_depth_2x2));
         }
         return;
     }
@@ -106,16 +107,34 @@ fn compute(input: ComputeInput) {
         closest_distance = min(apparent_distance, min(min(d0, d1), min(d2, d3)));
     }
 
-    // Early exit if clouds are covered by closer opaque terrain
+    // Early exit only when clouds are covered by closer opaque terrain for this pixel
+    // AND (for half-res clouds_data owners) the entire 2x2 quad is covered.
+    // Otherwise keep running reprojection & pixel_age increment for clouds_data while
+    // writing `current` into clouds_history for the terrain pixel itself.
+    var terrain_covers_pixel = false;
     if (depth > 0.0) {
         let view_dist_sq = length_squared3(view_position(uv, depth));
         if (view_dist_sq < sqr(closest_distance)) {
-            textureStore(clouds_history, dst_texel, current);
-            if (write_half) {
-                textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, max_depth_2x2));
-            }
-            return;
+            terrain_covers_pixel = true;
         }
+    }
+    var terrain_covers_quad = terrain_covers_pixel;
+    if (write_half) {
+        terrain_covers_quad = false;
+        if (min_depth_2x2 > 0.0) {
+            let quad_uv = (vec2<f32>(dst_texel) + vec2<f32>(1.0)) / full_dims_f;
+            let min_dist_sq = length_squared3(view_position(quad_uv, min_depth_2x2));
+            if (min_dist_sq < sqr(closest_distance)) {
+                terrain_covers_quad = true;
+            }
+        }
+    }
+    if (terrain_covers_pixel && (!write_half || terrain_covers_quad)) {
+        textureStore(clouds_history, dst_texel, current);
+        if (write_half) {
+            textureStore(clouds_data, half_texel, vec4<f32>(32000.0, 0.0, 0.0, min_depth_2x2));
+        }
+        return;
     }
 
     // Reproject clouds to previous frame (reproject_clouds_uv returns -1.0 when prev_clip.w <= 1e-6;
@@ -206,13 +225,17 @@ fn compute(input: ComputeInput) {
     let offcenter_rej = mix(1.0, sqrt(max0(px_center_off.x * px_center_off.y)), history_weight);
     history_weight *= offcenter_rej;
 
-    let out_clouds = max(mix(current, history, history_weight), vec4<f32>(0.0));
-    textureStore(clouds_history, dst_texel, vec4<f32>(out_clouds.rgb, clamp01(out_clouds.w)));
+    if (terrain_covers_pixel) {
+        textureStore(clouds_history, dst_texel, current);
+    } else {
+        let out_clouds = max(mix(current, history, history_weight), vec4<f32>(0.0));
+        textureStore(clouds_history, dst_texel, vec4<f32>(out_clouds.rgb, clamp01(out_clouds.w)));
+    }
 
     if (write_half) {
         let out_dist = mix(apparent_distance, apparent_distance_history, history_weight);
         let out_age = min(pixel_age + 1.0, CLOUDS_ACCUMULATION_LIMIT);
         let out_amb = mix(ambient_scattering, history_data.z, history_weight);
-        textureStore(clouds_data, half_texel, vec4<f32>(clamp(out_dist, 0.0, 32000.0), out_age, clamp(out_amb, 0.0, 32000.0), max_depth_2x2));
+        textureStore(clouds_data, half_texel, vec4<f32>(clamp(out_dist, 0.0, 32000.0), out_age, clamp(out_amb, 0.0, 32000.0), min_depth_2x2));
     }
 }

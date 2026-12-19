@@ -15,6 +15,7 @@ fn post(input: PostInput) -> vec4<f32> {
 
     let depth = input.depth;
     var prev_uv = input.uv;
+    var valid_prev = true;
 
     if (depth <= 0.0) {
         let ray_dir = horizon_view_direction(input.uv);
@@ -22,6 +23,8 @@ fn post(input: PostInput) -> vec4<f32> {
         if (prev_clip.w > 1e-5) {
             let prev_ndc = prev_clip.xy / prev_clip.w;
             prev_uv = vec2<f32>(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
+        } else {
+            valid_prev = false;
         }
     } else {
         let view_pos = screen_to_view_pos_mat(
@@ -32,17 +35,30 @@ fn post(input: PostInput) -> vec4<f32> {
             true
         );
         let scene_pos = (frame.view_inverse * vec4<f32>(view_pos, 1.0)).xyz;
-        prev_uv = reproject_world_pos_mat(
+        let prev_reproj = reproject_world_pos_mat(
             frame.previous_view_projection,
             frame.camera_motion,
             scene_pos,
             frame.previous_jitter,
             false
-        ).xy;
+        );
+        if (prev_reproj.x < -1.5 && prev_reproj.y < -1.5) {
+            valid_prev = false;
+        } else {
+            prev_uv = prev_reproj.xy;
+        }
     }
 
-    let cur_unjit = input.uv - vec2<f32>(frame.jitter.x * 0.5, -frame.jitter.y * 0.5);
-    let velocity = clamp(cur_unjit - prev_uv, vec2<f32>(-0.25), vec2<f32>(0.25));
+    let cur_unjit = select(
+        input.uv - vec2<f32>(frame.jitter.x * 0.5, -frame.jitter.y * 0.5),
+        input.uv,
+        depth <= 0.0
+    );
+    let velocity = select(
+        vec2<f32>(0.0),
+        clamp(cur_unjit - prev_uv, vec2<f32>(-0.25), vec2<f32>(0.25)),
+        valid_prev
+    );
     let increment = (0.5 * MOTION_BLUR_INTENSITY / f32(MOTION_BLUR_SAMPLES)) * velocity;
 
     var pos = input.uv;
