@@ -318,57 +318,13 @@ void main() {{
         "shared/math.wgsl",
         "shared/color.wgsl",
         "shared/space.wgsl",
+        "lighting/bsdf.wgsl",
         "fog/simple_fog.wgsl",
     ]);
-    // Pure blocklight + sss + shadow math checked directly against RPhoton shared & diffuse/shadows formulas
-    let wgsl_shadows_pure = r#"
-fn get_shadow_distance_fade_p(
-    scene_pos: vec3<f32>,
-    shadow_screen_pos: vec3<f32>,
-    shadow_dist: f32,
-    far_dist: f32
-) -> f32 {
-    let eff_dist = max(min(shadow_dist, far_dist), 1.0);
-    let edge = max(
-        max_of2(abs(shadow_screen_pos.xy * 2.0 - vec2<f32>(1.0))),
-        length_squared3(scene_pos) * rcp(sqr(eff_dist))
-    );
-    return linear_step(0.1, 1.0, pow32(clamp01(edge)));
-}
-fn get_blocklight_falloff_p(
-    blocklight: f32, skylight: f32, ao: f32,
-    time_noon: f32, darkness_factor: f32, time_sec: f32
-) -> f32 {
-    var falloff = pow8(blocklight) + 0.18 * sqr(blocklight) + 0.16 * dampen(blocklight);
-    falloff *= mix(cube(ao), 1.0, clamp01(falloff));
-    falloff *= mix(1.0, ao * dampen(abs(cos(2.0 * time_sec))) * 0.67 + 0.2, darkness_factor);
-    falloff *= 1.0 - 0.2 * time_noon * skylight - 0.2 * skylight;
-    falloff += min(2.7 * pow12(blocklight), 0.9);
-    falloff *= smoothstep(0.0, 0.125, blocklight);
-    return falloff;
-}
-fn sss_approx_vps_p(
-    albedo: vec3<f32>, sss_amount: f32, sheen_amount: f32,
-    sss_depth: f32, LoV: f32, sss_int: f32, sheen_on: bool
-) -> vec3<f32> {
-    var coeff = albedo * inverseSqrt(dot(albedo, LUMINANCE_REC2020) + EPS);
-    coeff = 0.75 * clamp01_3(coeff);
-    coeff = (vec3<f32>(1.0) - coeff) * (14.0 / sss_amount);
-    let phase = mix(ISOTROPIC_PHASE, henyey_greenstein_phase(-LoV, 0.7), 0.33);
-    var sss = (5.0 * sss_int * phase * dampen(sss_amount) * PI) * exp2(-coeff * sss_depth);
-    if (sheen_on) {
-        let sheen = (0.8 * sss_int) * rcp3(albedo + vec3<f32>(EPS))
-                  * exp2(-coeff * sss_depth)
-                  * henyey_greenstein_phase(-LoV, 0.5)
-                  * linear_step(-0.8, -0.2, -LoV);
-        sss += sheen * sheen_amount;
-    }
-    return sss;
-}
-"#;
+    // Calls real pack functions directly: get_blocklight_falloff (shared/color.wgsl),
+    // sss_approx_vps (lighting/bsdf.wgsl), get_shadow_distance_fade & get_shadow_bias (shared/space.wgsl).
     let wgsl = format!(
         r#"{wgsl_lib}
-{wgsl_shadows_pure}
 @group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
 
@@ -377,10 +333,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = gid.x;
     if (i >= arrayLength(&in_buf)) {{ return; }}
     let x = in_buf[i];
-    let bl_f = get_blocklight_falloff_p(x.x, x.y, x.z, 0.75, 0.25, 12.34);
-    let sss = sss_approx_vps_p(vec3<f32>(0.22, 0.55, 0.12), 0.85, 0.5, x.w, -0.5, 1.0, true);
+    let bl_f = get_blocklight_falloff(x.x, x.y, x.z, 0.75, 0.25, 12.34);
+    let sss = sss_approx_vps(vec3<f32>(0.22, 0.55, 0.12), 0.85, 0.5, x.w, -0.5, 1.0, true);
     let scene_p = vec3<f32>(x.w * 40.0, 12.0, x.w * 30.0);
-    let fade = get_shadow_distance_fade_p(scene_p, vec3<f32>(0.5 + 0.48 * x.x, 0.5, 0.5), 128.0, 192.0);
+    let fade = get_shadow_distance_fade(scene_p, vec3<f32>(0.5 + 0.48 * x.x, 0.5, 0.5), 128.0, 192.0);
     let bias_len = length(get_shadow_bias(scene_p, normalize(vec3<f32>(0.2, 0.9, 0.3)), x.z));
     out_buf[i] = vec4<f32>(bl_f, sss.g, fade, bias_len);
 }}

@@ -4,58 +4,14 @@
 // include/lighting/colors/blocklight_color.glsl, include/lighting/lpv/blocklight.glsl,
 // and include/fog/simple_fog.glsl.
 
-const SSS_DENSITY: f32 = 14.0;
 const NIGHT_VISION_SCALE: f32 = 1.5;
 const METAL_DIFFUSE_AMOUNT: f32 = 0.5;
 // --- Pure lighting & fog functions (directly verified in GPU parity probes) ---
-// (get_blocklight_color_base & get_blocklight_falloff live in shared/color.wgsl for rt_common parity)
+// (get_blocklight_color_base & get_blocklight_falloff live in shared/color.wgsl;
+//  SSS_DENSITY, sss_approx_vps & sss_approx_blur live in lighting/bsdf.wgsl)
 
 fn get_skylight_falloff(skylight: f32, is_overworld: bool) -> f32 {
     return select(1.0, sqr(skylight), is_overworld);
-}
-
-fn sss_approx_vps(
-    albedo: vec3<f32>,
-    sss_amount: f32,
-    sheen_amount: f32,
-    sss_depth: f32,
-    LoV: f32,
-    sss_int: f32,
-    sheen_on: bool
-) -> vec3<f32> {
-    if (sss_amount < EPS) {
-        return vec3<f32>(0.0);
-    }
-    var coeff = albedo * inverseSqrt(dot(albedo, LUMINANCE_REC2020) + EPS);
-    coeff = 0.75 * clamp01_3(coeff);
-    coeff = (vec3<f32>(1.0) - coeff) * (SSS_DENSITY / sss_amount);
-
-    let phase = mix(ISOTROPIC_PHASE, henyey_greenstein_phase(-LoV, 0.7), 0.33);
-    let sss_scale = 5.0 * sss_int;
-    var sss = (sss_scale * phase * dampen(sss_amount) * PI) * exp2(-coeff * sss_depth);
-
-    if (sheen_on) {
-        let sheen = (0.8 * sss_int) * rcp3(albedo + vec3<f32>(EPS))
-                  * exp2(-coeff * sss_depth)
-                  * henyey_greenstein_phase(-LoV, 0.5)
-                  * linear_step(-0.8, -0.2, -LoV);
-        sss += sheen * sheen_amount;
-    }
-    return sss;
-}
-
-fn sss_approx_blur(
-    albedo: vec3<f32>,
-    sheen_amount: f32,
-    LoV: f32,
-    shadow_x: f32,
-    sss_int: f32
-) -> vec3<f32> {
-    let sss = 0.06 * (5.0 * sss_int) * PI;
-    let sheen = 0.8 * rcp3(albedo + vec3<f32>(EPS))
-              * henyey_greenstein_phase(-LoV, 0.5)
-              * linear_step(-0.8, -0.2, -LoV) * shadow_x;
-    return vec3<f32>(sss) + sheen * sheen_amount;
 }
 
 // --- Hardware RT stained-glass transmission step (Tier 2 Colored Lights & RT Sun Shadows) ---

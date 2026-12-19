@@ -584,3 +584,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         assert!((g[2] - exp_age).abs() < 0.07, "ao_meta age case {idx}: got {}", g[2]);
     }
 }
+
+#[test]
+fn probe_reproject_behind_camera_and_weather_wind() {
+    let runner = GpuParityRunner::new().expect("wgpu parity runner");
+    // Each vec4 = (pos.x, pos.y, pos.z, wetness) with camera looking down -Z (w_clip = -z)
+    let inputs: Vec<Vec4f> = (0..64)
+        .map(|i| {
+            let t = (i as f32) / 64.0;
+            let z = if i < 32 { -(2.0 + 40.0 * t) } else { 0.05 + 20.0 * (t - 0.5) };
+            Vec4f::new((t - 0.5) * 2.0, (t * 3.0).sin(), z, (t * 7.0).fract())
+        })
+        .collect();
+    let shared = load_shared_wgsl(&["constants.wgsl", "math.wgsl", "noise.wgsl", "space.wgsl", "time_weather.wgsl"]);
+    let wgsl = format!(
+        r#"{shared}
+@group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if i >= arrayLength(&in_buf) {{ return; }}
+    let x = in_buf[i];
+    // Simple reversed-Z perspective looking down -Z: clip = (x, y, 0.05, -z)
+    let proj = mat4x4<f32>(
+        vec4<f32>(1.0, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, -1.0),
+        vec4<f32>(0.0, 0.0, 0.05, 0.0)
+    );
+    let rp = reproject_world_pos_mat(proj, vec3<f32>(0.0), x.xyz, vec2<f32>(0.0), false);
+    let ts = compute_time_state(vec3<f32>(0.0, 0.7, 0.7), i, x.w);
+    let w_full = compute_weather(ts.world_age, ts.sunrise, ts.midnight, x.w, 0.2, -0.1, true, true, 0.0, 0.0, 0.05);
+    let w_fast = compute_weather_wind(i, x.w, x.w, true, 0.05);
+    out_buf[i] = vec4<f32>(rp.x, rp.y, rp.z, abs(w_full.wind - w_fast));
+}}"#
+    );
+    let out = runner.run_wgsl(&wgsl, &inputs).expect("WGSL reproj + wind probe");
+    for (idx, got) in out.iter().enumerate() {
+        let g = got.v;
+        if idx < 32 {
+            assert!(g[0] >= 0.0 && g[0] <= 1.0 && g[1] >= 0.0 && g[1] <= 1.0 && g[2] > 0.0,
+                "in-front point {idx} should reproject inside [0,1]: {g:?}");
+        } else {
+            assert!((g[0] + 2.0).abs() < 1e-6 && (g[1] + 2.0).abs() < 1e-6 && (g[2] + 1.0).abs() < 1e-6,
+                "behind-camera point {idx} must return sentinel (-2,-2,-1): {g:?}");
+        }
+        assert!(g[3] < 1e-6, "compute_weather_wind mismatch at {idx}: diff={}", g[3]);
+    }
+}

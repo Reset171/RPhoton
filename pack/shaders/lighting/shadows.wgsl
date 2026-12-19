@@ -9,29 +9,7 @@ const SHADOW_PCF_STEPS_SCALE: f32 = 1.0;
 const SHADOW_BLOCKER_SEARCH_RADIUS: f32 = 0.5;
 const SSS_STEPS: i32 = 12;
 
-// --- Pure shadow helper functions (tested 1:1 in GPU parity probes) ---
-
-fn get_shadow_distance_fade(
-    scene_pos: vec3<f32>,
-    shadow_screen_pos: vec3<f32>,
-    shadow_dist: f32,
-    far_dist: f32
-) -> f32 {
-    let eff_dist = max(min(shadow_dist, far_dist), 1.0);
-    let edge = max(
-        max_of2(abs(shadow_screen_pos.xy * 2.0 - vec2<f32>(1.0))),
-        length_squared3(scene_pos) * rcp(sqr(eff_dist))
-    );
-    return linear_step(0.1, 1.0, pow32(clamp01(edge)));
-}
-
-fn get_lightmap_shadows(skylight: f32) -> f32 {
-    return smoothstep(13.5 / 15.0, 14.5 / 15.0, skylight);
-}
-
-fn get_lightmap_light_leak_prevention(skylight: f32) -> f32 {
-    return smoothstep(0.0 / 15.0, 2.0 / 15.0, skylight);
-}
+// --- Pure shadow helper functions (get_shadow_distance_fade, get_lightmap_*) live in shared/space.wgsl ---
 
 // --- Cloud shadows (1:1 with Photon include/lighting/cloud_shadows.glsl) ---
 
@@ -74,20 +52,7 @@ fn shadow_depth_span_blocks() -> f32 {
 
 // Exact 1:1 Photon Gerstner water caustics (shadow.fsh:110-149 + water_normal.glsl)
 // Pure procedural (0 extra texture reads) so [material] stays comfortably within texture-read limits.
-fn caustics_gerstner_wave(
-    coord: vec2<f32>,
-    wave_dir: vec2<f32>,
-    t: f32,
-    phase_warp: f32,
-    wavelength: f32
-) -> f32 {
-    const G: f32 = 9.8;
-    let k = TAU / wavelength;
-    let w = sqrt(G * k);
-    let x = w * t - k * (dot(wave_dir, coord) + phase_warp);
-    return sqr(sin(x) * 0.5 + 0.5);
-}
-
+// Uses shared gerstner_wave() from shared/math.wgsl.
 fn caustics_water_height(coord: vec2<f32>, t: f32) -> f32 {
     const WAVE_FREQ: f32 = 0.7;
     const PERSISTENCE: f32 = 0.5;
@@ -110,7 +75,7 @@ fn caustics_water_height(coord: vec2<f32>, t: f32) -> f32 {
         let nv = 0.5
             + 0.26 * sin(n_coord.x + 0.73 * n_coord.y)
             + 0.24 * cos(0.81 * n_coord.y - 0.64 * n_coord.x);
-        height += caustics_gerstner_wave(coord * freq, wdir, t, nv * NOISE_STR, wave_len) * amp;
+        height += gerstner_wave(coord * freq, wdir, t, nv * NOISE_STR, wave_len) * amp;
         amp *= PERSISTENCE;
         freq *= LACUNARITY;
         wave_len *= 1.5;

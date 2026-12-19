@@ -342,3 +342,19 @@ fn bilambertian_plate_phase(nu: f32, k_d: f32) -> f32 {
     let phase = 2.0 * (-PI * nu * k_d + sqrt(clamp01(1.0 - sqr(nu))) + nu * fast_acos(-nu));
     return phase * rcp(3.0 * PI * PI);
 }
+
+// --- Pure Gerstner wave helper (shared by water, caustics, vertex, and GPU parity probes) ---
+
+fn gerstner_wave(
+    coord: vec2<f32>,
+    wave_dir: vec2<f32>,
+    t: f32,
+    noise_val: f32,
+    wavelength: f32
+) -> f32 {
+    const G: f32 = 9.8;
+    let k = TAU / wavelength;
+    let w = sqrt(G * k);
+    let x = w * t - k * (dot(wave_dir, coord) + noise_val);
+    return sqr(sin(x) * 0.5 + 0.5);
+}

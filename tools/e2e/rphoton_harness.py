@@ -11,6 +11,7 @@ Isolation guarantees:
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -142,7 +143,22 @@ class RPhotonHarness:
         self._rx_buf = b""
         self._hud_hidden = False
         self._last_client_log = ""
+        self._saved_inst_gfx: str | None = "__unset__"
         self.created_worlds: set[str] = {self.world}
+
+    def _restore_inst_gfx(self) -> None:
+        saved = getattr(self, "_saved_inst_gfx", "__unset__")
+        if saved == "__unset__":
+            return
+        self._saved_inst_gfx = "__unset__"
+        inst_gfx = self.inst_home / "horizon-graphics.txt"
+        try:
+            if saved is not None:
+                inst_gfx.write_text(saved, encoding="utf-8")
+            elif inst_gfx.is_file():
+                inst_gfx.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def __enter__(self) -> RPhotonHarness:
         self.start()
@@ -159,6 +175,7 @@ class RPhotonHarness:
         # without touching user worlds or unrelated instances.
         inst_gfx = self.inst_home / "horizon-graphics.txt"
         self._saved_inst_gfx = inst_gfx.read_text(encoding="utf-8") if inst_gfx.is_file() else None
+        atexit.register(self._restore_inst_gfx)
         inst_gfx.write_text(
             (self.player_dir / "horizon-graphics.txt").read_text(encoding="utf-8"),
             encoding="utf-8",
@@ -413,12 +430,9 @@ class RPhotonHarness:
                     self.proc.kill()
             self.proc = None
 
-        # Restore instance graphics file if modified
-        inst_gfx = self.inst_home / "horizon-graphics.txt"
-        if getattr(self, "_saved_inst_gfx", None) is not None:
-            inst_gfx.write_text(self._saved_inst_gfx, encoding="utf-8")
-        elif inst_gfx.is_file() and getattr(self, "_saved_inst_gfx", "__unset__") is None:
-            inst_gfx.unlink(missing_ok=True)
+        # Restore instance graphics file if modified and unregister atexit hook
+        atexit.unregister(self._restore_inst_gfx)
+        self._restore_inst_gfx()
 
         if self.socket_path.exists():
             self.socket_path.unlink(missing_ok=True)

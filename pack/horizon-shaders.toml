@@ -459,15 +459,6 @@ reads = ["taa_history_previous"]
 writes = ["taa_history"]
 
 [[post]]
-name = "Auto-exposure & focus tracking"
-compute = true
-file = "shaders/post/p7_exposure.wgsl"
-dispatch = [1, 1, 1]
-workgroup = [1, 1, 1]
-reads = ["taa_history"]
-writes = ["frame_state_buf"]
-
-[[post]]
 name = "Bloom tile 0 downsample"
 file = "shaders/post/p8_bloom_t0.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
@@ -508,6 +499,16 @@ file = "shaders/post/p13_bloom_d5_v3_h4.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
 output = "bloom_a"
 reads = ["bloom_b"]
+
+[[post]]
+name = "Auto-exposure & focus tracking"
+compute = true
+file = "shaders/post/p7_exposure.wgsl"
+files = ["shaders/post/bloom_common.wgsl"]
+dispatch = [1, 1, 1]
+workgroup = [1, 1, 1]
+reads = ["taa_history", "bloom_a"]
+writes = ["frame_state_buf"]
 
 [[post]]
 name = "Bloom T4 V-blur & T5 H-blur"
@@ -2035,8 +2036,8 @@ items = [
   "waving_plants", "waving_leaves",
   "rain_opacity", "sea_level",
   "moon_phase_brightness_on", "desert_sandstorm_on",
-  "end_glow", "",
   "random_weather_variation", "biome_weather_variation",
+  "end_glow", "",
 ]
 
 [[pages]]
@@ -2045,13 +2046,14 @@ name = "Lighting"
 columns = 2
 items = [
   "page:shadows", "page:ao",
-  "colored_lights_opt", "sh_skylight",
-  "handheld_lighting", "cloud_shadows", "cloud_shadows_intensity",
+  "colored_lights_opt", "handheld_lighting",
+  "sh_skylight", "shading_strength",
+  "cloud_shadows", "cloud_shadows_intensity",
   "sss_sheen", "sss_intensity",
-  "shading_strength", "sun_i",
-  "moon_i", "blocklight_i",
-  "skylight_i", "nether_use_biome_color",
-  "nether_i", ]
+  "sun_i", "moon_i",
+  "skylight_i", "blocklight_i",
+  "nether_use_biome_color", "nether_i",
+]
 
 [[pages]]
 id = "shadows"
@@ -2069,8 +2071,9 @@ id = "ao"
 name = "Ambient Occlusion"
 columns = 2
 items = [
-  "vanilla_ao", "ao_in_sunlight", "shader_ao_opt",
-  ]
+  "vanilla_ao", "ao_in_sunlight",
+  "shader_ao_opt", "",
+]
 
 [[pages]]
 id = "sky"
@@ -2080,12 +2083,12 @@ items = [
   "page:clouds", "",
   "sun_angular_radius", "moon_angular_radius",
   "stars_on", "stars_intensity",
-  "galaxy_on",
-  "galaxy_intensity", "rainbows_on",
-  "lightning_flash_on", "end_sun_effect", "atmosphere_sat_boost",
-  "aurora_normal",
-  "aurora_snow", "aurora_brightness",
-  "crepuscular_rays_on", ]
+  "galaxy_on", "galaxy_intensity",
+  "aurora_normal", "aurora_snow",
+  "aurora_brightness", "atmosphere_sat_boost",
+  "rainbows_on", "lightning_flash_on",
+  "crepuscular_rays_on", "end_sun_effect",
+]
 
 [[pages]]
 id = "clouds"
@@ -2095,7 +2098,8 @@ items = [
   "clouds_cumulus", "clouds_cumulus_congestus",
   "clouds_altocumulus", "clouds_cirrus",
   "clouds_noctilucent", "blocky_clouds",
-  "clouds_scale", ]
+  "clouds_scale", "",
+]
 
 [[pages]]
 id = "fog"
@@ -2106,7 +2110,8 @@ items = [
   "overworld_fog_intensity", "nether_fog_intensity",
   "air_fog_cloudy_noise", "air_fog_colored_shafts_opt",
   "border_fog", "cave_fog",
-  "bloomy_fog", ]
+  "bloomy_fog", "",
+]
 
 [[pages]]
 id = "materials"
@@ -2115,12 +2120,12 @@ columns = 2
 items = [
   "normal_mapping", "specular_mapping",
   "pom", "pom_depth",
-  "emission_strength", "hardcoded_specular",
-  "hardcoded_emission", "hardcoded_sss",
-  "rain_puddles", "reflections",
-  "environment_reflections_opt", "sky_reflections",
-  "ssr_roughness_support", "water_refraction",
-  ]
+  "emission_strength", "hardcoded_emission",
+  "hardcoded_specular", "hardcoded_sss",
+  "rain_puddles", "water_refraction",
+  "reflections", "sky_reflections",
+  "environment_reflections_opt", "ssr_roughness_support",
+]
 
 [[pages]]
 id = "water"
@@ -2129,8 +2134,9 @@ columns = 2
 items = [
   "water_waves", "water_wave_strength",
   "water_parallax_opt", "water_displacement",
-  "water_caustics_opt", "water_edge_highlight", "snells_window", "biome_water_color",
-  "water_texture_mode",
+  "water_caustics_opt", "water_edge_highlight",
+  "snells_window", "biome_water_color",
+  "water_texture_mode", "",
 ]
 
 [[pages]]
@@ -2140,11 +2146,11 @@ columns = 2
 items = [
   "page:color_grading", "page:exposure",
   "bloom_on", "bloom_intensity",
-  "dof_on",
-  "dof_focus",
-  "motion_blur_on", "taa", "fxaa_on",
+  "dof_on", "dof_focus",
   "cas_on", "cas_intensity",
   "vignette_on", "vignette_intensity",
+  "taa", "fxaa_on",
+  "motion_blur_on", "",
 ]
 
 [[pages]]
@@ -2152,11 +2158,10 @@ id = "color_grading"
 name = "Color Grading"
 columns = 2
 items = [
-  "tonemap_mode", "",
+  "tonemap_mode", "purkinje_shift_on",
   "grade_brightness", "grade_contrast",
   "grade_saturation", "grade_white_balance",
-  "purkinje_shift_on",
-  ]
+]
 
 [[pages]]
 id = "exposure"
@@ -2173,7 +2178,7 @@ name = "Miscellaneous"
 columns = 2
 items = [
   "white_world", "fancy_nether_portal",
-  "debug_view",
+  "debug_view", "",
 ]
 
 [[pages]]
@@ -2184,8 +2189,7 @@ columns = 2
 items = [
   "rt_enabled", "rt_block_lights",
   "rt_reflections_mode", "rt_reflection_distance",
-  "rt_refraction", "",
   "rt_shadows_mode", "rt_shadow_softness",
   "rt_gi_mode", "rt_gi_samples",
-  "rt_gi_intensity", "",
+  "rt_gi_intensity", "rt_refraction",
 ]

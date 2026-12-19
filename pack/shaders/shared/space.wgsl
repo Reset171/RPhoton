@@ -453,3 +453,27 @@ var<private> CHECKERBOARD_4X4: array<vec2<i32>, 16> = array<vec2<i32>, 16>(
 fn clouds_checkerboard_offset_4x4(idx: u32) -> vec2<i32> {
     return CHECKERBOARD_4X4[idx & 15u];
 }
+
+// --- Pure shadow helper functions (shared by shadows.wgsl and GPU parity probes) ---
+
+fn get_shadow_distance_fade(
+    scene_pos: vec3<f32>,
+    shadow_screen_pos: vec3<f32>,
+    shadow_dist: f32,
+    far_dist: f32
+) -> f32 {
+    let eff_dist = max(min(shadow_dist, far_dist), 1.0);
+    let edge = max(
+        max_of2(abs(shadow_screen_pos.xy * 2.0 - vec2<f32>(1.0))),
+        length_squared3(scene_pos) * rcp(sqr(eff_dist))
+    );
+    return linear_step(0.1, 1.0, pow32(clamp01(edge)));
+}
+
+fn get_lightmap_shadows(skylight: f32) -> f32 {
+    return smoothstep(13.5 / 15.0, 14.5 / 15.0, skylight);
+}
+
+fn get_lightmap_light_leak_prevention(skylight: f32) -> f32 {
+    return smoothstep(0.0 / 15.0, 2.0 / 15.0, skylight);
+}

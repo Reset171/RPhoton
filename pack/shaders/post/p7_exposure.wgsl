@@ -44,9 +44,20 @@ fn ae_lane_mask(lane: u32) -> vec4<f32> {
     );
 }
 
-fn ae_measure_simple(taa_dims: vec2<i32>) -> f32 {
-    let max_t = taa_dims - vec2<i32>(1);
+fn ae_measure_simple(use_bt5: bool, taa_dims: vec2<i32>) -> f32 {
+    let bt5_area = 1.0 / f32(BT5_SIZE.x * BT5_SIZE.y);
     var sum_rgb = vec3<f32>(0.0);
+    if (use_bt5) {
+        // Raw 13-tap CoD AW mip BT5 (30x17) in bloom_a prevents single-pixel glint flicker
+        for (var y: i32 = 0; y < BT5_SIZE.y; y = y + 1) {
+            for (var x: i32 = 0; x < BT5_SIZE.x; x = x + 1) {
+                sum_rgb += max0_3(textureLoad(bloom_a, BT5_ORIG + vec2<i32>(x, y), 0).rgb);
+            }
+        }
+        let avg_rgb = sum_rgb * bt5_area;
+        return clamp(dot(avg_rgb, LUMINANCE_REC2020), AE_MIN_LUM, AE_MAX_LUM);
+    }
+    let max_t = taa_dims - vec2<i32>(1);
     for (var y: i32 = 0; y < AE_TILES_Y; y = y + 1) {
         for (var x: i32 = 0; x < AE_TILES_X; x = x + 1) {
             let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * AE_INV_TILES;
@@ -58,27 +69,40 @@ fn ae_measure_simple(taa_dims: vec2<i32>) -> f32 {
     return clamp(dot(avg_rgb, LUMINANCE_REC2020), AE_MIN_LUM, AE_MAX_LUM);
 }
 
-fn ae_measure_histogram(taa_dims: vec2<i32>) -> f32 {
-    let max_t = taa_dims - vec2<i32>(1);
+fn ae_accum_histogram_sample(rgb: vec3<f32>, tile_area: f32) {
+    let lum = dot(rgb, LUMINANCE_AP1);
+    let bin = ae_bin_from_luminance(lum);
+    let b0 = min(u32(bin), HISTOGRAM_BINS - 1u);
+    let b1 = min(b0 + 1u, HISTOGRAM_BINS - 1u);
+    let w1 = fract(bin);
+    let g0 = 32u + (b0 >> 2u);
+    let g1 = 32u + (b1 >> 2u);
+    frame_state_buf[g0] = frame_state_buf[g0] + ae_lane_mask(b0 & 3u) * ((1.0 - w1) * tile_area);
+    frame_state_buf[g1] = frame_state_buf[g1] + ae_lane_mask(b1 & 3u) * (w1 * tile_area);
+}
 
+fn ae_measure_histogram(use_bt5: bool, taa_dims: vec2<i32>) -> f32 {
     // 32 histogram bins stored in frame_state_buf[32..39] (8 x vec4<f32>)
     for (var g: u32 = 0u; g < 8u; g = g + 1u) {
         frame_state_buf[32u + g] = vec4<f32>(0.0);
     }
-    for (var y: i32 = 0; y < AE_TILES_Y; y = y + 1) {
-        for (var x: i32 = 0; x < AE_TILES_X; x = x + 1) {
-            let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * AE_INV_TILES;
-            let t = clamp(vec2<i32>(uv * vec2<f32>(taa_dims)), vec2<i32>(0), max_t);
-            let rgb = max0_3(textureLoad(taa_history, t, 0).rgb);
-            let lum = dot(rgb, LUMINANCE_AP1);
-            let bin = ae_bin_from_luminance(lum);
-            let b0 = min(u32(bin), HISTOGRAM_BINS - 1u);
-            let b1 = min(b0 + 1u, HISTOGRAM_BINS - 1u);
-            let w1 = fract(bin);
-            let g0 = 32u + (b0 >> 2u);
-            let g1 = 32u + (b1 >> 2u);
-            frame_state_buf[g0] = frame_state_buf[g0] + ae_lane_mask(b0 & 3u) * ((1.0 - w1) * AE_TILE_AREA);
-            frame_state_buf[g1] = frame_state_buf[g1] + ae_lane_mask(b1 & 3u) * (w1 * AE_TILE_AREA);
+    if (use_bt5) {
+        let bt5_area = 1.0 / f32(BT5_SIZE.x * BT5_SIZE.y);
+        for (var y: i32 = 0; y < BT5_SIZE.y; y = y + 1) {
+            for (var x: i32 = 0; x < BT5_SIZE.x; x = x + 1) {
+                let rgb = max0_3(textureLoad(bloom_a, BT5_ORIG + vec2<i32>(x, y), 0).rgb);
+                ae_accum_histogram_sample(rgb, bt5_area);
+            }
+        }
+    } else {
+        let max_t = taa_dims - vec2<i32>(1);
+        for (var y: i32 = 0; y < AE_TILES_Y; y = y + 1) {
+            for (var x: i32 = 0; x < AE_TILES_X; x = x + 1) {
+                let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) * AE_INV_TILES;
+                let t = clamp(vec2<i32>(uv * vec2<f32>(taa_dims)), vec2<i32>(0), max_t);
+                let rgb = max0_3(textureLoad(taa_history, t, 0).rgb);
+                ae_accum_histogram_sample(rgb, AE_TILE_AREA);
+            }
         }
     }
 
@@ -126,11 +150,12 @@ fn compute(input: ComputeInput) {
 
     let mode = auto_exposure_mode;
     if (mode != EXPOSURE_OFF) {
+        let use_bt5 = bloom_on && debug_view == 0u;
         let taa_dims = vec2<i32>(textureDimensions(taa_history));
         if (mode == EXPOSURE_SIMPLE) {
-            lum_out = ae_measure_simple(taa_dims);
+            lum_out = ae_measure_simple(use_bt5, taa_dims);
         } else {
-            lum_out = ae_measure_histogram(taa_dims);
+            lum_out = ae_measure_histogram(use_bt5, taa_dims);
         }
 
         let target_exp = AE_CALIBRATION / max(lum_out, EPS);

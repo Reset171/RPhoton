@@ -183,3 +183,20 @@ fn compute_weather(
 
     return Weather(clamp01(temperature), clamp01(humidity), clamp01(wind));
 }
+
+// Lightweight wind-only weather evaluation for [vertex] (skips TimeState trig & temp/humidity noise)
+fn compute_weather_wind(
+    day_count: u32,
+    day_time: f32,
+    wetness_val: f32,
+    use_random: bool,
+    wind_bias: f32
+) -> f32 {
+    var wind = 0.5;
+    if (use_random) {
+        let world_age = (f32(day_count % 128u) * 24000.0 + day_time * 24000.0) / 20.0;
+        wind = noise_1d(world_age * WEATHER_WIND_SPEED + 83.236);
+    }
+    wind += 0.33 * wetness_val + wind_bias;
+    return clamp01(wind);
+}

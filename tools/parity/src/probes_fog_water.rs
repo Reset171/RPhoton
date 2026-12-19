@@ -403,14 +403,6 @@ void main() {{
 @group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
 
-fn gerstner_w(coord: vec2<f32>, wave_dir: vec2<f32>, t: f32, noise_val: f32, wavelength: f32) -> f32 {{
-    const G: f32 = 9.8;
-    let k = TAU / wavelength;
-    let w = sqrt(G * k);
-    let x = w * t - k * (dot(wave_dir, coord) + noise_val);
-    return sqr(sin(x) * 0.5 + 0.5);
-}}
-
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let i = gid.x;
@@ -428,7 +420,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         1.5,
         1.0
     );
-    let gw = gerstner_w(vec2<f32>(x.x * 0.7, x.w * 0.3), normalize(vec2<f32>(0.866, 0.5)), 12.34, 0.65, 1.5);
+    let gw = gerstner_wave(vec2<f32>(x.x * 0.7, x.w * 0.3), normalize(vec2<f32>(0.866, 0.5)), 12.34, 0.65, 1.5);
     let ed = end_fog_density(x.w);
     out_buf[i] = vec4<f32>(wf.scattering.r + wf.scattering.g, wf.transmittance.r + wf.transmittance.b, gw, ed);
 }}"#
@@ -437,6 +429,75 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let g = runner.run_glsl(&glsl, &[], &inputs).expect("GLSL water/end probe");
     let w = runner.run_wgsl(&wgsl, &inputs).expect("WGSL water/end probe");
     assert_parity("water_fog+gerstner+end_density", &g, &w, 2e-5, 64);
+}
+
+#[test]
+fn probe_nether_ambient_color_srgb_linear_segment() {
+    let Some(photon_src) = load_photon_glsl_verbatim(&[
+        "include/utility/color.glsl",
+        "include/lighting/colors/nether_color.glsl",
+    ]) else {
+        eprintln!("PHOTON_DIR not set; skipping verbatim Nether ambient parity probe");
+        return;
+    };
+    let runner = GpuParityRunner::new().expect("Vulkan GPU device required");
+    // Sample dark Nether fog sRGB colors (including Nether Wastes ~0.20, 0.03, 0.03 in the sRGB linear segment)
+    let mut inputs = Vec::with_capacity(256);
+    for i in 0..256 {
+        let t = (i as f32 + 0.5) / 256.0;
+        let r = 0.02 + 0.45 * t;
+        let g = 0.01 + 0.08 * fract(t * 7.3);
+        let b = 0.01 + 0.08 * fract(t * 13.1);
+        inputs.push(Vec4f::new(r, g, b, 1.0));
+    }
+
+    let glsl = format!(
+        r#"{GLSL_FOG_PRELUDE}
+#define NETHER_USE_BIOME_COLOR
+#define NETHER_S 0.75
+#define NETHER_I 1.0
+#define NETHER_R 1.00
+#define NETHER_G 0.25
+#define NETHER_B 0.05
+vec3 fogColor = vec3(0.0);
+{photon_src}
+void main() {{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= in_buf.data.length()) return;
+    fogColor = in_buf.data[i].rgb;
+    out_buf.data[i] = vec4(get_ambient_color(), 0.0);
+}}"#
+    );
+
+    let wgsl_lib = load_pack_wgsl(&[
+        "shared/constants.wgsl",
+        "shared/options.wgsl",
+        "shared/math.wgsl",
+        "shared/color.wgsl",
+        "shared/noise.wgsl",
+        "shared/space.wgsl",
+        "shared/time_weather.wgsl",
+        "sky/atmosphere.wgsl",
+    ]);
+    let wgsl = format!(
+        r#"{wgsl_lib}
+@group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if (i >= arrayLength(&in_buf)) {{ return; }}
+    let fog_srgb = in_buf[i].rgb;
+    // Horizon encodes frame.fog_color via pow(srgb, 2.2)
+    let fog_lin709 = pow(fog_srgb, vec3<f32>(2.2));
+    let nc = get_nether_ambient_color(fog_lin709, true, 1.0);
+    out_buf[i] = vec4<f32>(nc, 0.0);
+}}"#
+    );
+
+    let g = runner.run_glsl(&glsl, &[], &inputs).expect("GLSL nether ambient");
+    let w = runner.run_wgsl(&wgsl, &inputs).expect("WGSL nether ambient");
+    assert_parity("sky/nether_ambient_srgb_linear", &g, &w, 2e-5, 16);
 }
 
 fn fract(x: f32) -> f32 {

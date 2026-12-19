@@ -1,4 +1,4 @@
-// RPhoton option overrides (112 WGSL override constants bound from horizon-shaders.toml,
+// RPhoton option overrides (120 WGSL override constants bound from horizon-shaders.toml,
 // comfortably under Shader API 0.2's 128-option ceiling) + exact Photon default constants
 // and profile-aware resolution helpers.
 

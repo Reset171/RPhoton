@@ -2,20 +2,6 @@
 // Ported 1:1 from Photon Shaders include/vertex/displacement.glsl.
 // Note: vertex stage also runs for the shadow map and therefore reads zero kept resources.
 
-fn vertex_gerstner_wave(
-    coord: vec2<f32>,
-    wave_dir: vec2<f32>,
-    t: f32,
-    noise_val: f32,
-    wavelength: f32
-) -> f32 {
-    const G: f32 = 9.8;
-    let k = TAU / wavelength;
-    let w = sqrt(G * k);
-    let x = w * t - k * (dot(wave_dir, coord) + noise_val);
-    return sqr(sin(x) * 0.5 + 0.5);
-}
-
 fn get_water_displacement(world_pos: vec3<f32>, skylight: f32) -> f32 {
     const WAVE_FREQUENCY: f32 = 0.3;
     const WAVE_SPEED: f32 = 0.37;
@@ -23,7 +9,7 @@ fn get_water_displacement(world_pos: vec3<f32>, skylight: f32) -> f32 {
     const WAVELENGTH: f32 = 1.0;
     const WAVE_DIR: vec2<f32> = vec2<f32>(0.8660254037844387, 0.5);
 
-    let wave = vertex_gerstner_wave(
+    let wave = gerstner_wave(
         world_pos.xy * WAVE_FREQUENCY,
         WAVE_DIR,
         frame.time * WAVE_SPEED,
@@ -53,21 +39,14 @@ fn get_wind_displacement(
     var wind_strength = wind_strength_in;
 
     if (frame.dimension == 0) {
-        let ts = compute_time_state(frame.sun_direction, frame.day_count, frame.day_time);
-        let w = compute_weather(
-            ts.world_age,
-            ts.sunrise,
-            ts.midnight,
+        let wind = compute_weather_wind(
+            frame.day_count,
+            frame.day_time,
             frame.wetness,
-            frame.temperature * 2.0 - 1.0,
-            frame.downfall * 2.0 - 1.0,
             random_weather_variation,
-            biome_weather_variation,
-            WEATHER_TEMPERATURE_BIAS,
-            WEATHER_HUMIDITY_BIAS,
             WEATHER_WIND_BIAS
         );
-        wind_strength *= 0.5 + w.wind;
+        wind_strength *= 0.5 + wind;
     }
 
     let t = wind_speed * frame.time;

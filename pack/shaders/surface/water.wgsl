@@ -13,21 +13,7 @@ const WATER_SSR_STEPS_SMOOTH: i32 = 16;
 const WATER_SSR_STEPS_ROUGH: i32 = 8;
 const WATER_SSR_REFINEMENT: i32 = 4;
 
-// --- Pure Gerstner wave helper (verified 1:1 in GPU parity probes) ---
-
-fn gerstner_wave(
-    coord: vec2<f32>,
-    wave_dir: vec2<f32>,
-    t: f32,
-    noise_val: f32,
-    wavelength: f32
-) -> f32 {
-    const G: f32 = 9.8;
-    let k = TAU / wavelength;
-    let w = sqrt(G * k);
-    let x = w * t - k * (dot(wave_dir, coord) + noise_val);
-    return sqr(sin(x) * 0.5 + 0.5);
-}
+// --- Pure Gerstner wave helper (gerstner_wave) lives in shared/math.wgsl ---
 
 struct WaterWaveSetup {
     wave_dir: vec2<f32>,
