@@ -272,8 +272,9 @@ fn shade_translucent_material(input: MaterialInput, portal_lod: f32) -> Surface 
             var sh_near = vec3<f32>(0.0);
             var sss_d_near = 0.0;
             if (shadows && (frame.has_shadow == 1u || (rt_is_active() && opt_rt_shadows_mode() != RT_SHADOW_OFF))) {
+                let sh_scene_pos = scene_pos + flat_normal * select(0.0, 0.045, is_water && water_displacement);
                 sh_near = get_filtered_shadows(
-                    scene_pos,
+                    sh_scene_pos,
                     flat_normal,
                     input.screen,
                     light_levels.y,

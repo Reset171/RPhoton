@@ -382,48 +382,53 @@ fn get_translucent_reflections(
     var radiance = sky_refl;
 
     if (rt_refl_mode != RT_REFL_OFF) {
-        // Offset along flat_normal so steep wave normals never push the ray under the water plane.
-        let origin = rt_ray_origin(scene_pos, flat_normal);
+        // Offset along flat_normal beyond max vertex water_displacement (+/-0.025) so wave
+        // troughs never start below the undisplaced RT BLAS water plane and self-hit water.
+        let water_disp_bias = select(0.0, 0.045, is_water && water_displacement);
+        let origin = rt_ray_origin(scene_pos, flat_normal) + flat_normal * water_disp_bias;
         let reach = clamp(f32(rt_reflection_distance), 16.0, max(frame.ray_distance, 32.0));
         // Include stained glass/ice/portals in water reflections when ray goes cleanly upward
         // above the water plane (grazing downward wave rays skip RAY_TRANSLUCENT to prevent self-hits).
-        let include_translucent = !is_water || (dot(ray_dir, flat_normal) > 0.02);
+        let include_translucent = !is_water || (dot(ray_dir, flat_normal) > 0.03);
         let layers = rt_layer_mask(rt_refl_mode == RT_REFL_FULL, include_translucent);
         let hit = trace_layers(origin, ray_dir, reach, layers);
         if (hit.distance >= 0.0) {
-            var rt_col: vec3<f32>;
-            if (hit.translucent && !hit.entity && hit.fluid == 1u) {
-                let w_n = rt_water_wave_normal(hit.position, hit.normal);
-                let w_sky = select(
-                    vec3<f32>(0.0),
-                    get_translucent_sky_reflection(reflect(ray_dir, w_n), hit.light.y),
-                    sky_reflections
-                );
-                rt_col = rt_eval_water_hit(hit, scene_pos, ray_dir, w_n, w_sky);
-            } else {
-                rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
-            }
-            if (!hit.entity && !hit.translucent) {
-                var h_uv = vec2<f32>(0.0);
-                var hlin_z = 0.0;
-                if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {
-                    let oc_dims = vec2<i32>(textureDimensions(opaque_color));
-                    let od_dims = vec2<f32>(textureDimensions(opaque_depth));
-                    let od_t = clamp(vec2<i32>(h_uv * od_dims), vec2<i32>(0), vec2<i32>(od_dims) - vec2<i32>(1));
-                    let sd = textureLoad(opaque_depth, od_t, 0);
-                    if (sd > 0.0) {
-                        let slin_z = screen_depth_to_linear_z(frame.projection_inverse, sd);
-                        if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
-                            let border_att = rt_screen_border_weight(h_uv);
-                            let hit_t = clamp(vec2<i32>(h_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
-                            let scr_raw = rec709_to_working(max0_3(textureLoad(opaque_color, hit_t, 0).rgb));
-                            let scr_col = rt_apply_reflection_fog(scr_raw, scene_pos, hit.position, ray_dir);
-                            rt_col = mix(rt_col, scr_col, border_att);
+            let is_water_self_hit = is_water && hit.translucent && !hit.entity && hit.fluid == 1u && hit.distance < 0.2;
+            if (!is_water_self_hit) {
+                var rt_col: vec3<f32>;
+                if (hit.translucent && !hit.entity && hit.fluid == 1u) {
+                    let w_n = rt_water_wave_normal(hit.position, hit.normal);
+                    let w_sky = select(
+                        vec3<f32>(0.0),
+                        get_translucent_sky_reflection(reflect(ray_dir, w_n), hit.light.y),
+                        sky_reflections
+                    );
+                    rt_col = rt_eval_water_hit(hit, scene_pos, ray_dir, w_n, w_sky);
+                } else {
+                    rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+                }
+                if (!hit.entity && !hit.translucent) {
+                    var h_uv = vec2<f32>(0.0);
+                    var hlin_z = 0.0;
+                    if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {
+                        let oc_dims = vec2<i32>(textureDimensions(opaque_color));
+                        let od_dims = vec2<f32>(textureDimensions(opaque_depth));
+                        let od_t = clamp(vec2<i32>(h_uv * od_dims), vec2<i32>(0), vec2<i32>(od_dims) - vec2<i32>(1));
+                        let sd = textureLoad(opaque_depth, od_t, 0);
+                        if (sd > 0.0) {
+                            let slin_z = screen_depth_to_linear_z(frame.projection_inverse, sd);
+                            if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
+                                let border_att = rt_screen_border_weight(h_uv);
+                                let hit_t = clamp(vec2<i32>(h_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
+                                let scr_raw = rec709_to_working(max0_3(textureLoad(opaque_color, hit_t, 0).rgb));
+                                let scr_col = rt_apply_reflection_fog(scr_raw, scene_pos, hit.position, ray_dir);
+                                rt_col = mix(rt_col, scr_col, border_att);
+                            }
                         }
                     }
                 }
+                radiance = rt_col;
             }
-            radiance = rt_col;
         }
     } else {
         let px_xy = vec2<i32>(screen_pos.xy * frame.resolution);
