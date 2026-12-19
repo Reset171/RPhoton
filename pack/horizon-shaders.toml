@@ -1,7 +1,7 @@
 schema = 1
 id = "rphoton"
 name = "RPhoton"
-version = "0.1.0"
+version = "0.1.0-beta"
 api = "0.2"
 post_opaque = true
 description = "1:1 native Horizon Shader API 0.2 port of Photon Shaders by SixthSurge."

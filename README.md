@@ -1,53 +1,99 @@
+**English** | [Русский](README-ru.md)
+
 # RPhoton
 
-**RPhoton** (`id = "rphoton"`) — нативный 1:1 порт шейдер-пака **Photon Shaders** от **Benjamin Stott («SixthSurge»)** на **Horizon Shader API 0.2** (WGSL, линейный свет / HDR) с опциональной аппаратной трассировкой лучей (вкладка `Custom` / `Свои`).
+**RPhoton** (`id = "rphoton"`) is a native port of **Photon Shaders** by **Benjamin Stott ("SixthSurge")** to **Horizon Shader API 0.2** (WGSL, linear Rec.2020 HDR pipeline), with optional hardware ray tracing under the **`Custom`** tab.
 
-- Оригинальный репозиторий Photon Shaders: https://github.com/sixthsurge/photon
-- Лицензия: [LICENSE](LICENSE) (Photon Shaders License Agreement, Copyright © 2021–2025 Benjamin Stott («SixthSurge»)).
+- **Upstream Photon Shaders:** https://github.com/sixthsurge/photon
+- **License:** [LICENSE](LICENSE) (Photon Shaders License Agreement, Copyright © 2021–2025 Benjamin Stott ("SixthSurge"))
 
-> **Важно по условиям лицензии:** распространение Photon Shaders и производных работ на платформах с прямой или косвенной монетизацией авторов (Modrinth, CurseForge и аналоги) и взимание платы за копии запрещены без явного письменного разрешения SixthSurge. Подробные условия см. в [LICENSE](LICENSE).
+---
 
-## Установка для игроков
+## Installation
 
-1. Скачайте нужную версию из релиза (обе собираются из одного исходного пакета):
-   - `rphoton-0.1.0-en.hshader` — английский интерфейс (`RPhoton`).
-   - `rphoton-0.1.0-ru.hshader` — русский интерфейс (`RPhoton (RU)`, включая вкладку `Свои`, описания и значения списков).
-2. Поместите выбранный `.hshader` в папку `shaderpacks/` вашего инстанса Horizon (требуется поддержка **Shader API 0.2**).
-3. В игре откройте **Настройки → Настройки видео → Шейдеры → Наборы шейдеров** и выберите `RPhoton` или `RPhoton (RU)`.
+1. Download the `en` or `ru` build from **Releases**.
+2. Drop the `.hshader` file into your Horizon instance's `shaderpacks/` directory (requires **Horizon Shader API 0.2**).
+3. In-game, open **Options → Video Settings → Shaders → Shader Packs** and select `RPhoton` or `RPhoton (RU)`.
 
-> **По умолчанию** в разделе `Custom` / `Свои` включён режим **`RT AO Only`** (`Только RT AO`) без непрямого освещения (`Indirect GI`), а для шероховатых отражений используется детерминированная мип-пирамида без стохастического шума. При желании одноотскоковый цветной `RT AO + Indirect GI` (с бесшовным кросс-тайловым À-Trous денойзом) включается там же вручную.
+---
 
-## Структура репозитория
+## Features
 
-- `pack/` — чистый пакет шейдера Horizon Shader API 0.2 (`horizon-shaders.toml`, WGSL-модули, текстуры/LUT, `LICENSE`, `README.md`).
-- `lang/` — словари локализации `en_us.json` и `ru_ru.json` с полным паритетом ключей (233 ключа: вкладки, опции, описания, значения списков).
-- `tools/build/` — конвертер ресурсов из эталонного Photon (`convert_assets.py`), упаковщик EN/RU `.hshader` и установщик в инстанс (`package.py`), предполётная проверка (`pr_ready.py`).
-- `tools/parity/` — прямые GPU-пробы `GLSL` оригинала против `WGSL` порта (`wgpu` + `glslc`).
-- `tools/e2e/` — изолированный E2E-стенд и попиксельная/поэтапная сверка (`SSIM`, `PSNR`, `MAE`, `ΔE2000`, `DEBUG_VIEW`, `rt_e2e_verify.py`).
+- **Atmosphere & Sky:** precomputed 3D Rayleigh/Mie scattering LUT (`scattering_f16`), omnidirectional sky map (`sky_map`) with SH irradiance reduction, stars, galaxy, aurora, rainbows, crepuscular rays, lightning & End flashes, and daily/biome weather variation.
+- **Clouds:** volumetric cumulus, cumulus congestus, altocumulus, cirrus, noctilucent, and optional `Blocky Clouds` (`blocky_clouds`), rendered with quarter-res marching, temporal upscaling, and cloud shadow maps.
+- **Lighting, Shadows & Materials:** soft PCF/VPS shadows, colored stained-glass shadows, GTAO/SSAO with bent normals, SH skylight, foliage SSS & sheen, LabPBR normal/specular/POM, rain puddles, colored block & handheld lighting (`[[lights]]`, `[[particle_lights]]`), and entity shading (`[entity]`).
+- **Water, Fog & Dimensions:** Gerstner water waves, wave parallax, refraction, underwater caustics, SSR & sky reflections with deterministic rough-surface prefiltering, raymarched Overworld/underwater/End volumetric fog, colored blocklight fog (`lpv_vl_on`), border/cave fog, Nether & End dimensions, 20-step Nether portal parallax, and custom weather (`[weather]`).
+- **Post-Processing & Profiles:** TAA (Catmull-Rom + YCoCg variance clipping), auto-exposure (`Off` / `Simple` / `32-bin Histogram`), 12-pass CoD AW bloom pyramid + Bloomy Fog, optional Depth of Field & Motion Blur, vignette, Purkinje shift, Bradford color grading, all 10 Photon tonemappers (`Lottes`, `ACES Fit`, `ACES Full`, `Hejl 2015`, `Hejl Burgess`, `Tech`, `Uncharted 2`, `Ozius`, `Reinhard`, `Reinhard Jodie`), FXAA v3.11, FidelityFX CAS + 8-bit dithering, and `Low` / `Medium` / `High` / `Ultra` profiles.
+- **Hardware Ray Tracing (`Custom` tab):** RT reflections (`Off` / `Solid + Water` / `Full (+Entities)`), full & contact RT sun/moon shadows with stained-glass tinting and underwater absorption, `RT AO Only` / `RT AO + Indirect GI`, hardware-accelerated RT block lighting, and Snell RT water refraction.
 
-## Реализованные подсистемы (1:1 с Photon + RT)
+---
 
-- **Атмосфера и небо:** предвычисленный 3D LUT рассеяния Рэлея/Ми (`scattering_f16`), всенаправленная карта неба (`sky_map`) и SH-редукция, звёзды, галактика, полярное сияние, радуги, сумеречные лучи, вспышки молнии и Энда, суточная и биомная погода.
-- **Облака:** объёмные кучевые, мощно-кучевые, высококучевые, перистые, серебристые и опциональные блочные облака, четверть-разрешённый реймарш с временным апскейлингом и картой теней облаков.
-- **Освещение, тени и материалы:** PCSS/VPS мягкие и цветные тени, контактные тени SSRT, GTAO/SSAO с изогнутыми нормалями, SH-освещение неба, SSS-листва, LabPBR normal/specular/POM, лужи в дождь, цветное блочное и ручное освещение (`[[lights]]`, `[[particle_lights]]`), сущности (`[entity]`).
-- **Вода, туман и измерения:** волны Герстнера, параллакс, преломление, каустика, SSR/небесные отражения с детерминированным мип-префильтром для шероховатых материалов, объёмный туман Оверворлда/подводный/Энда, атмосферный и пещерный/граничный туман, полный Незер и Энд, осадки (`[weather]`).
-- **Постобработка и профили:** TAA (Catmull-Rom + YCoCg variance clipping), автоэкспозиция (Off / Simple / 32-bin Histogram), 12-проходная CoD AW пирамида блума + Bloomy Fog, опциональные DoF и Motion Blur, виньетка, цветокоррекция с хроматической адаптацией Брэдфорда, все 10 тонмапперов Photon (Lottes, ACES Fit, ACES Full, Hejl 2015, Hejl Burgess, Tech, Uncharted 2, Ozius, Reinhard, Reinhard Jodie), FXAA v3.11, FidelityFX CAS + 8-bit дизеринг, профили `Low` / `Medium` / `High` / `Ultra`.
-- **Аппаратная трассировка лучей (`Custom` / `Свои`):** RT-отражения (`Off` / `Solid + Water` / `Full (+Entities)`, включая экранное переиспользование воды Photon и `sky_map` `192×108` 1:1 с оригиналом Photon), RT-тени солнца и луны с цветным стеклом, RT AO (по умолчанию **`RT AO Only`**) и опциональный `RT AO + Indirect GI` (с кросс-тайловым адаптивным À-Trous `1 → 2 → 4 → 1` без доп. VRAM), RT-свет блоков и физическое RT-преломление Снелла. При недоступности RT в Horizon автоматически работает стандартный Photon.
+## Benchmarks (`1920×1080`, RD=12)
 
-> **Ограничения самого Horizon при RT:** по умолчанию RT-сцена (TLAS) строится на `8` чанков (`128` блоков) вокруг камеры — для более дальних отражений можно задать переменную окружения `HORIZON_RT_CHUNKS` (например `16`, ценой CPU). В виде от первого лица модель локального игрока попадает только в проход теней (в **F5** она отображается в RT-отражениях).
+Measured on **NVIDIA GeForce RTX 4060 Ti** + **Intel Core i5-12400F** (Linux, Vulkan, uncapped FPS, VSync off). Full per-option ablation across all **71 options**, per-pass GPU timings, and FPS tuning tips are available in [**docs/BENCHMARKS.md**](docs/BENCHMARKS.md).
 
-## Проверка и сборка
+| Configuration | Real FPS | 1% Low | GPU p50 (ms) | RPhoton Passes (ms) |
+|---|---:|---:|---:|---:|
+| **Vanilla Horizon (no shaders)** | **2753.8** | 820.6 | **0.30** | 0.00 |
+| Profile: **Low** (RT Off) | **166.7** | 82.2 | **4.88** | 4.14 |
+| Profile: **Medium** (RT Off) | **172.2** | 112.8 | **5.44** | 4.45 |
+| Profile: **High** (RT Off) | **173.2** | 112.9 | **5.46** | 4.69 |
+| Profile: **Ultra** (RT Off) | **159.2** | 101.8 | **6.12** | 5.15 |
+| Profile: **High + Default RT (`RT AO Only`)** | **125.9** | 80.2 | **7.63** | 6.57 |
+| Profile: **Ultra + Default RT (`RT AO Only`)** | **122.3** | 83.3 | **8.00** | 6.83 |
+| Profile: **Ultra + `RT AO + Indirect GI` (2 spp)** | **115.7** | 93.2 | **8.42** | 7.26 |
+
+---
+
+## Known Horizon RT Notes
+
+- By default, Horizon builds its ray-tracing TLAS for `8` chunks (`128` blocks) around the camera. For farther RT reflections, set `HORIZON_RT_CHUNKS` (e.g., `16`, at extra CPU cost).
+- In first-person view, the local player model is only submitted to the shadow pass; switch to third-person (**F5**) to see yourself in RT reflections.
+
+---
+
+## Repository Layout
+
+- `pack/` — Horizon Shader API 0.2 pack (`horizon-shaders.toml`, WGSL stages, LUTs/textures, `LICENSE`, `README.md`).
+- `lang/` — `en_us.json` and `ru_ru.json` localization tables with strict key parity (`223` keys).
+- `docs/` — hardware GPU/FPS benchmark report ([`BENCHMARKS.md`](docs/BENCHMARKS.md)).
+- `tools/build/` — asset converter (`convert_assets.py`), EN/RU `.hshader` packager and instance installer (`package.py`), and pre-flight validation suite (`pr_ready.py`).
+- `tools/parity/` — direct `GLSL` vs `WGSL` GPU parity probes (`wgpu` + `glslc`).
+- `tools/e2e/` — isolated E2E verification harness, per-option GPU/FPS ablation benchmark (`rphoton_bench.py`), and visual parity suite (`SSIM`, `PSNR`, `MAE`, `ΔE2000`, `rt_e2e_verify.py`).
+
+## Building & Verification
 
 ```sh
+# Validate WGSL/manifest and build with horizon-shader
 horizon-shader check pack && horizon-shader pack pack
+
+# Quick checks (syntax, hygiene, line limits, lang parity, unit tests)
 python3 -m tools.build.pr_ready --quick
+
+# Build both EN and RU archives into dist/ and install to instance (default: ru)
 python3 -m tools.build.package --lang all --install
+# Build and install only English or Russian
 python3 -m tools.build.package --lang en --install
 python3 -m tools.build.package --lang ru --install
+
+# GPU parity tests comparing original GLSL vs WGSL port
 cargo test --manifest-path tools/parity/Cargo.toml
+
+# Profile and per-option benchmark (1920x1080)
+python3 -m tools.e2e.rphoton_bench --width 1920 --height 1080
+
+# E2E verification for hardware RT and the Custom tab
 python3 -m tools.e2e.rt_e2e_verify
+
+# E2E parity run against original Photon (core scene subset)
 python3 -m tools.e2e.rphoton_e2e --photon-dir /path/to/photon --fast
+
+# E2E checks for profiles and post-processing options
 python3 -m tools.e2e.test_profiles
 ```
 
-В `tools/build/package.py` при `--lang all` создаются оба архива в `dist/` (`rphoton-0.1.0-en.hshader` и `rphoton-0.1.0-ru.hshader`), а по умолчанию в инстанс `rphoton` ставится RU-сборка (можно выбрать `--install-lang en`).
+Running `tools.build.package --lang all` produces both `rphoton-*-en.hshader` and `rphoton-*-ru.hshader` in `dist/` (use `--install-lang en` or `--install-lang ru` to choose which variant is deployed to your Horizon instance).
+
+## Credits & License
+
+RPhoton is a native Horizon port of **Photon Shaders** by **Benjamin Stott ("SixthSurge")**. All original shader design, atmosphere math, and lighting architecture belong to SixthSurge. See [LICENSE](LICENSE) for full terms.
