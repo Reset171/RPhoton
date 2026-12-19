@@ -506,3 +506,46 @@ fn get_translucent_reflections(
     }
     return out_refl * ssr_mult;
 }
+
+// 20-step parallax Nether portal (1:1 with Photon program/gbuffers_all_translucent.fsh:307-353)
+fn draw_nether_portal(
+    uv: vec2<f32>,
+    portal_lod: f32,
+    pixel_xy: vec2<f32>,
+    world_dir: vec3<f32>,
+    flat_normal: vec3<f32>,
+    tangent_in: vec4<f32>,
+    layer_dist: f32
+) -> vec4<f32> {
+    const STEP_COUNT: u32 = 20u;
+    const PARALLAX_DEPTH: f32 = 0.2;
+    const PORTAL_BRIGHTNESS: f32 = 4.0;
+    const DENSITY_THRESHOLD: f32 = 0.6;
+    const DEPTH_STEP: f32 = 1.0 / f32(STEP_COUNT);
+
+    let dither = interleaved_gradient_noise_t(pixel_xy, frame.frame_index);
+    let t_vec = normalize_safe3(tangent_in.xyz);
+    let b_vec = normalize_safe3(cross(flat_normal, t_vec) * tangent_in.w);
+    let tbn = mat3x3<f32>(t_vec, b_vec, flat_normal);
+
+    // Direction in tangent space looking into the portal face (z <= 0 on front face)
+    let dir_tan = normalize_safe3(world_dir * tbn);
+    let step_xy = dir_tan.xy * rcp(max(abs(dir_tan.z), 0.15)) * (PARALLAX_DEPTH * DEPTH_STEP);
+    var pos_xy = uv + step_xy * dither;
+
+    var result = vec4<f32>(0.0);
+    for (var i: u32 = 0u; i < STEP_COUNT; i = i + 1u) {
+        let col_lin = block_texture_level(fract(pos_xy), portal_lod);
+        let col_srgb = pow(clamp01_3(col_lin.rgb), vec3<f32>(1.0 / 2.2));
+        var density = linear_step(0.0, DENSITY_THRESHOLD, dot(col_srgb, LUMINANCE_REC709));
+        density = max(density, 0.23);
+        density *= 1.0 - DEPTH_STEP * (f32(i) + dither);
+        result += vec4<f32>(col_srgb, col_lin.a) * density;
+        pos_xy += step_xy;
+    }
+
+    let edge_dist = layer_dist * max_of3(abs(world_dir));
+    let edge_hl = cube(max0(1.0 - 2.0 * edge_dist));
+    result *= 1.0 + 2.0 * edge_hl;
+    return clamp01_4(result * (PORTAL_BRIGHTNESS * DEPTH_STEP));
+}

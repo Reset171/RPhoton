@@ -287,6 +287,7 @@ files = [
   "shaders/sky/clouds_common.wgsl",
   "shaders/sky/clouds_volumetric.wgsl",
   "shaders/sky/clouds_planar.wgsl",
+  "shaders/sky/blocky_clouds.wgsl",
 ]
 dispatch = [512, 512, 1]
 workgroup = [8, 8, 1]
@@ -304,6 +305,7 @@ files = [
   "shaders/sky/clouds_volumetric.wgsl",
   "shaders/sky/clouds_planar.wgsl",
   "shaders/sky/clouds_march.wgsl",
+  "shaders/sky/blocky_clouds.wgsl",
   "shaders/fog/overworld_fog.wgsl",
 ]
 dispatch = [192, 108, 1]
@@ -338,6 +340,7 @@ files = [
   "shaders/sky/clouds_volumetric.wgsl",
   "shaders/sky/clouds_planar.wgsl",
   "shaders/sky/clouds_march.wgsl",
+  "shaders/sky/blocky_clouds.wgsl",
 ]
 dispatch = "pixels"
 workgroup = [8, 8, 1]
@@ -404,6 +407,7 @@ file = "shaders/post/p4_vl.wgsl"
 files = [
   "shaders/fog/simple_fog.wgsl",
   "shaders/fog/overworld_fog.wgsl",
+  "shaders/fog/lpv_fog.wgsl",
 ]
 dispatch = [960, 540, 1]
 workgroup = [8, 8, 1]

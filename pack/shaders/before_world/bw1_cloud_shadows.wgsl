@@ -33,7 +33,24 @@ fn compute(input: ComputeInput) {
     var shadow = 1.0;
     var shadow_cumulus_only = 1.0;
 
-    if (cloud_shadows && !blocky_clouds) {
+    if (cloud_shadows && blocky_clouds) {
+        let ldir = frame.light_direction;
+        if (ldir.y > 0.02) {
+            let ro_scene = unproject_cloud_shadow_map(uv, ldir);
+            let ro_world = ro_scene + frame.camera_position;
+            let hit_y = BLOCKY_CLOUDS_ALTITUDE + 0.5 * BLOCKY_CLOUDS_THICKNESS;
+            let t = (hit_y - ro_world.y) / ldir.y;
+            if (t > 0.0) {
+                let wp = ro_world + ldir * t;
+                let dens = blocky_clouds_density(wp, 0.5, world_age);
+                let ext_b = mix(0.66, 1.0, smoothstep(0.0, 0.3, abs(frame.sun_direction.y)));
+                let inv_ly = rcp(abs(ldir.y) + EPS);
+                let dist_fade = exp2(-0.00001 * length(ro_scene.xz));
+                shadow *= exp(-dist_fade * 0.25 * ext_b * BLOCKY_CLOUDS_THICKNESS * inv_ly * dens);
+                shadow_cumulus_only = shadow;
+            }
+        }
+    } else if (cloud_shadows && !blocky_clouds) {
         let ldir = frame.light_direction;
         let ro_scene = unproject_cloud_shadow_map(uv, ldir);
         let ray_origin = vec3<f32>(

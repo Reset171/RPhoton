@@ -513,19 +513,24 @@ fn compute(input: ComputeInput) {
     }
 
     var res = FogResult(vec3<f32>(0.0), vec3<f32>(1.0));
+    let fog_params = unpack_fog_parameters(
+        frame_state_buf[FS_FOG_RAYLEIGH],
+        frame_state_buf[FS_FOG_MIE_SCAT],
+        frame_state_buf[FS_FOG_MIE_EXT]
+    );
     if (frame.eye_in == 0u) {
         if (frame.dimension == 0) {
-            let fog_params = unpack_fog_parameters(
-                frame_state_buf[FS_FOG_RAYLEIGH],
-                frame_state_buf[FS_FOG_MIE_SCAT],
-                frame_state_buf[FS_FOG_MIE_EXT]
-            );
             res = raymarch_air_fog_vl(world_start, world_end, is_sky, skylight, dither, fog_params, light_col, ambient_col);
         } else if (frame.dimension == 1) {
             res = raymarch_end_fog_vl(world_start, world_end, is_sky, dither, light_col, ambient_col);
         }
     } else if (frame.eye_in == 1u) {
         res = raymarch_water_fog_vl(world_start, world_end, is_sky, dither, light_col, ambient_col);
+    }
+
+    // Colored blocklight volumetric fog (1:1 with Photon include/fog/lpv_fog.glsl)
+    if (lpv_vl_on) {
+        res.scattering += get_lpv_fog_scattering(world_start, world_end, dither, fog_params, ambient_col);
     }
 
     // Bloomy fog weight (1:1 with Photon c1_blend_layers.fsh:445-514)

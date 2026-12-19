@@ -88,7 +88,30 @@ fn compute(input: ComputeInput) {
     var apparent_dist = 1e6;
     var ambient_scat = 0.0;
 
-    if (!blocky_clouds) {
+    if (blocky_clouds) {
+        let terrain_dist_blocks = select(
+            length(view_position(new_uv, depth_farthest)),
+            frame.render_distance,
+            depth_farthest == 0.0
+        );
+        let light_dither = interleaved_gradient_noise_t(vec2<f32>(cb_pos), frame.frame_index);
+        let res = raymarch_blocky_clouds(
+            frame.camera_position,
+            ray_dir,
+            terrain_dist_blocks,
+            depth_farthest == 0.0,
+            clear_sky,
+            sun_col,
+            moon_col,
+            sky_col,
+            time_misc.x,
+            dither,
+            light_dither
+        );
+        clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
+        apparent_dist = res.apparent_distance;
+        ambient_scat = res.scattering.w;
+    } else {
         let res = draw_clouds(
             ray_origin,
             ray_dir,

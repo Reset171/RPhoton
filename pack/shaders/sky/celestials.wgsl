@@ -485,6 +485,16 @@ fn render_end_sky(ray_dir: vec3<f32>, include_celestials: bool) -> vec3<f32> {
         sky += draw_stars(ray_dir, 0.0, 0.0, frame.time, false).xzy * stars_fade;
     }
 
+    // Horizon API 0.2 End flash (frame.end_flash & frame.end_flash_direction)
+    let end_fl = frame.end_flash;
+    if (end_fl > 0.001) {
+        let fl_dir = normalize_safe3(frame.end_flash_direction);
+        let has_dir = dot(fl_dir, fl_dir) > 0.5;
+        let align = select(0.5, max0(dot(ray_dir, fl_dir)), has_dir);
+        let glow = (0.25 + 1.75 * pow4(align)) * end_fl;
+        sky += (ambient * 1.4 + vec3<f32>(0.55, 0.32, 0.85)) * glow;
+    }
+
     return max0_3(sky);
 }
 

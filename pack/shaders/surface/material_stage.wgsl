@@ -92,7 +92,7 @@ fn sample_surface_ao(
     *bent_normal_out = bent;
 }
 
-fn shade_translucent_material(input: MaterialInput) -> Surface {
+fn shade_translucent_material(input: MaterialInput, portal_lod: f32) -> Surface {
     let scene_pos = input.position;
     let world_pos = scene_pos + frame.camera_position;
     let is_water = input.material == MAT_WATER || input.fluid == 1u;
@@ -214,10 +214,17 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
         }
 
         if (fancy_nether_portal && input.material == MAT_LIGHT_NETHER_PORTAL) {
-            let edge_dist = layer_dist * max_of3(abs(world_dir));
-            let edge_hl = cube(max0(1.0 - 2.0 * edge_dist));
-            albedo_srgb = clamp01_3(albedo_srgb * (1.0 + 1.25 * edge_hl));
-            frag_alpha = clamp01(frag_alpha * (1.0 + 0.5 * edge_hl));
+            let portal = draw_nether_portal(
+                input.uv,
+                portal_lod,
+                input.screen * full_dims_f,
+                world_dir,
+                flat_normal,
+                input.tangent,
+                layer_dist
+            );
+            albedo_srgb = portal.rgb;
+            frag_alpha = portal.a;
         }
 
         mat = material_from(
@@ -498,8 +505,9 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
 }
 
 fn material(input: MaterialInput) -> Surface {
+    let tex_lod = block_texture_lod();
     if (input.translucent) {
-        return shade_translucent_material(input);
+        return shade_translucent_material(input, tex_lod);
     }
 
     let scene_pos = input.position;

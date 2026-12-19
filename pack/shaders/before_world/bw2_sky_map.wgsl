@@ -68,7 +68,21 @@ fn compute(input: ComputeInput) {
         let dither = interleaved_gradient_noise(dither_texel);
 
         var c_res = clouds_not_hit();
-        if (!blocky_clouds) {
+        if (blocky_clouds) {
+            c_res = raymarch_blocky_clouds(
+                frame.camera_position,
+                ray_dir,
+                frame.render_distance,
+                true,
+                atmosphere,
+                sun_col,
+                moon_col,
+                sky_col,
+                time_misc.x,
+                dither,
+                dither
+            );
+        } else {
             let air_viewer_pos = vec3<f32>(0.0, PLANET_RADIUS, 0.0);
             c_res = draw_clouds(
                 air_viewer_pos,
@@ -81,6 +95,15 @@ fn compute(input: ComputeInput) {
                 moon_col,
                 sky_col,
                 params
+            );
+        }
+
+        // Lightning flash illumination on clouds (1:1 with Photon include/sky/sky.glsl:239)
+        let lf = frame_state_buf[FS_BIOME_CLIMATE].z;
+        if (lf > 0.01) {
+            c_res.scattering = vec4<f32>(
+                c_res.scattering.rgb + vec3<f32>(lf * 4.0 * c_res.scattering.w),
+                c_res.scattering.w
             );
         }
 

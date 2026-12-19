@@ -148,13 +148,30 @@ fn compute(input: ComputeInput) {
         let cp = compute_clouds_parameters(w, frame.sun_direction.y, ts.day_factor, frame.rain, frame.day_count);
         let fp = compute_overworld_fog_parameters(w, bs, ts, frame.sun_direction.y, frame.rain, desert_sandstorm_on);
 
+        // Lightning flash detection (1:1 with Photon shaders.properties:552-554):
+        // Recover sRGB from Horizon's linear frame.sky_color so threshold 0.3 matches vanilla sky flash.
+        let sky_srgb_lf = pow(clamp01_3(frame.sky_color), vec3<f32>(1.0 / 2.2));
+        let lf_base = select(
+            0.0,
+            1.0,
+            lightning_flash_on && frame.dimension == 0
+                && frame.thunder > 0.01
+                && abs(sky_srgb_lf.r - sky_srgb_lf.g) <= 0.01
+                && sky_srgb_lf.r > 0.3
+        );
+        var lightning_flash = lf_base;
+        if (can_smooth) {
+            let prev_lf = frame_state_buf[FS_BIOME_CLIMATE].z;
+            lightning_flash = smooth_biome_scalar(prev_lf, lf_base, frame.delta_time, 1e-4, 0.75);
+        }
+
         frame_state_buf[FS_TIME_WEIGHTS] = vec4<f32>(ts.sunrise, ts.noon, ts.sunset, ts.midnight);
         frame_state_buf[FS_TIME_MISC] = vec4<f32>(ts.world_age, ts.day_factor, ts.blue_hour, ts.atmosphere_sat_boost_amount);
         frame_state_buf[FS_WEATHER_STATE] = vec4<f32>(w.temperature, w.humidity, w.wind, frame.wetness);
         frame_state_buf[FS_BIOME_W0] = vec4<f32>(bs.temperate, bs.arid, bs.snowy, bs.taiga);
         frame_state_buf[FS_BIOME_W1] = vec4<f32>(bs.jungle, bs.swamp, bs.cave, bs.pale_garden);
         frame_state_buf[FS_BIOME_MISC] = vec4<f32>(bs.may_rain, bs.may_snow, bs.desert_sandstorm, moon_br);
-        frame_state_buf[FS_BIOME_CLIMATE] = vec4<f32>(bs.temperature_norm, bs.humidity_norm, 0.0, frame.end_flash);
+        frame_state_buf[FS_BIOME_CLIMATE] = vec4<f32>(bs.temperature_norm, bs.humidity_norm, lightning_flash, frame.end_flash);
         frame_state_buf[FS_LIGHT_SUN] = vec4<f32>(sun_col, sun_exp);
         frame_state_buf[FS_LIGHT_MOON] = vec4<f32>(moon_col, moon_exp);
         frame_state_buf[FS_LIGHT_DIRECT] = vec4<f32>(direct_col, skylight_boost);

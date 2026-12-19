@@ -23,6 +23,12 @@ fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_distance_out: ptr<functio
         res = (s0 + s1 + s2 + s3) * 0.25;
     }
 
+    // Lightning flash illumination on clouds (1:1 with Photon include/sky/clouds/sampling.glsl:18-23)
+    let lf = frame_state_buf[FS_BIOME_CLIMATE].z;
+    if (lf > 0.01) {
+        res = vec4<f32>(res.rgb + vec3<f32>(lf * 4.0 * cdata.z), res.a);
+    }
+
     let blind_fade = clamp01(1.0 - frame.blindness - frame.darkness_factor);
     return vec4<f32>(max0_3(res.rgb) * blind_fade, clamp01(res.a));
 }
@@ -225,7 +231,7 @@ fn post(input: PostInput) -> vec4<f32> {
         if (frame.dimension == 0) {
             var app_dist = 1e6;
             let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist);
-            if (!blocky_clouds && sqr(app_dist) < length_squared3(view_pos)) {
+            if (sqr(app_dist) < length_squared3(view_pos)) {
                 color_working = color_working * clouds_and_aurora.w + clouds_and_aurora.xyz;
             }
             if (rainbows_on) {
