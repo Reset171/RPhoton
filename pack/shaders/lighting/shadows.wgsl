@@ -460,8 +460,8 @@ fn get_filtered_shadows(
         let rt_origin = rt_ray_origin(scene_pos_in, flat_normal);
         let far_reach = min(max(frame.ray_distance * 1.45, 64.0), 384.0);
         let rt_reach = select(10.0, far_reach, full_rt_active || contact_needs_far);
-        let rt_layers = rt_layer_mask(true, use_color || opt_water_caustics());
-        var state = RayState(vec3<f32>(1.0), false, 1e6, false);
+        let rt_layers = rt_layer_mask(true, full_rt_active || use_color || opt_water_caustics());
+        var state = RayState(vec3<f32>(1.0), false, 1e6, false, 1e6, vec3<f32>(1.0));
         let rh = trace_step(rt_origin, cone_dir, rt_reach, rt_layers, &state);
         if (state.blocked) {
             rt_blocked = true;
@@ -469,8 +469,20 @@ fn get_filtered_shadows(
             rt_sss_depth = clamp(max0(rh.distance) * 0.9, 0.35, 6.0);
         } else {
             rt_sh = state.tint;
-            if (state.in_water && opt_water_caustics()) {
-                rt_sh *= eval_water_caustics_at(world_pos, 5.0);
+            if (state.in_water) {
+                let wt = max0_3(state.water_tint);
+                let has_wt = max_of3(wt) > EPS;
+                let abs_coeff = select(
+                    water_base_absorption_coeff(),
+                    biome_water_coeff(rec709_to_working(clamp01_3(wt)), biome_water_color),
+                    has_wt
+                );
+                let caustics = select(
+                    1.0,
+                    eval_water_caustics_at(world_pos, state.water_dist),
+                    opt_water_caustics()
+                );
+                rt_sh *= clamp(exp(-abs_coeff * 5.0) * caustics, vec3<f32>(4.0 / 255.0), vec3<f32>(4.0));
             }
             if (NoL <= 1e-3 && sss_amount > EPS) {
                 rt_sss_depth = 0.25;

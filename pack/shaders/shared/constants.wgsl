@@ -88,6 +88,7 @@ const MAT_LIGHT_END_PORTAL: u32 = 63u;
 const MAT_TRANSPARENT: u32 = 80u;
 const MAT_TINT_GLASS_MIN: u32 = 81u;
 const MAT_TINT_GLASS_MAX: u32 = 96u;
+const MAT_TINTED_GLASS: u32 = 97u;
 
 // Sprite tag bits (matching [[tags]] order in horizon-shaders.toml)
 const TAG_WATER: u32 = 1u << 0u;

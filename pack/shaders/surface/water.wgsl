@@ -352,6 +352,7 @@ fn get_translucent_reflections(
     view_pos: vec3<f32>,
     world_pos: vec3<f32>,
     normal: vec3<f32>,
+    flat_normal: vec3<f32>,
     world_dir: vec3<f32>,
     skylight: f32,
     light_col: vec3<f32>,
@@ -395,10 +396,13 @@ fn get_translucent_reflections(
     var radiance = sky_refl;
 
     if (rt_refl_mode != RT_REFL_OFF) {
-        let origin = rt_ray_origin(scene_pos, normal);
+        // Offset along flat_normal so steep wave normals never push the ray under the water plane.
+        let origin = rt_ray_origin(scene_pos, flat_normal);
         let reach = clamp(f32(rt_reflection_distance), 16.0, max(frame.ray_distance, 32.0));
-        // Avoid water wave self-intersection while keeping solid terrain, glass/ice optional, and entities
-        let layers = rt_layer_mask(rt_refl_mode == RT_REFL_FULL, !is_water);
+        // Include stained glass/ice/portals in water reflections when ray goes cleanly upward
+        // above the water plane (grazing downward wave rays skip RAY_TRANSLUCENT to prevent self-hits).
+        let include_translucent = !is_water || (dot(ray_dir, flat_normal) > 0.02);
+        let layers = rt_layer_mask(rt_refl_mode == RT_REFL_FULL, include_translucent);
         let hit = trace_layers(origin, ray_dir, reach, layers);
         if (hit.distance >= 0.0) {
             var rt_col: vec3<f32>;
@@ -426,7 +430,8 @@ fn get_translucent_reflections(
                         if (abs(slin_z - hlin_z) < max(0.75, hlin_z * 0.06)) {
                             let border_att = rt_screen_border_weight(h_uv);
                             let hit_t = clamp(vec2<i32>(h_uv * vec2<f32>(oc_dims)), vec2<i32>(0), oc_dims - vec2<i32>(1));
-                            let scr_col = rec709_to_working(max0_3(textureLoad(opaque_color, hit_t, 0).rgb));
+                            let scr_raw = rec709_to_working(max0_3(textureLoad(opaque_color, hit_t, 0).rgb));
+                            let scr_col = rt_apply_reflection_fog(scr_raw, scene_pos, hit.position, ray_dir);
                             rt_col = mix(rt_col, scr_col, border_att);
                         }
                     }

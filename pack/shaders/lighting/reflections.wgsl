@@ -253,12 +253,8 @@ fn get_specular_reflections_post(
 
     let px_i = vec2<i32>(pixel_xy);
     let blue_n = textureLoad(noise, px_i & vec2<i32>(511), 0).b;
-    let blue_n2 = textureLoad(noise, (px_i + vec2<i32>(249)) & vec2<i32>(511), 0).b;
     let dither = r1_seed(i32(frame.frame_index), blue_n);
-    let tbn = get_tbn_matrix(normal);
-    let tangent_dir = world_dir * tbn;
 
-    let rt_refl = rt_is_active() && opt_rt_reflections_mode() != RT_REFL_OFF;
     let rough_pass = ssr_roughness_support && specular_mapping && !is_water && roughness > 0.05;
     if (!rough_pass && !ssr_roughness_support && roughness > 0.05) {
         f0 *= 1.0 - sqr(roughness);
@@ -271,7 +267,6 @@ fn get_specular_reflections_post(
     }
 
     let mip_level = select(0.0, min(8.0 * (1.0 - pow8(1.0 - roughness)), 5.0), rough_pass);
-    let tangent_view = normalize_safe3(vec3<f32>(-tangent_dir.xy, max(-tangent_dir.z, 0.05)));
     let NoV = max(1e-2, raw_nv);
     let nv_fresnel = select(
         raw_nv,

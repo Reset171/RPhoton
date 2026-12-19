@@ -20,41 +20,41 @@ fn rt_gi_soft_clamp(rgb: vec3<f32>, knee: f32, ceiling: f32) -> vec3<f32> {
     return rgb;
 }
 
-// Rotating edge-aware À-Trous filter directly over ao_history_previous + ao_meta_previous.
-// Stride cycles 1 -> 2 -> 4 half-res texels across consecutive frames (SVGF temporal feedback).
-fn filter_rt_gi_history_atrous(
+// Depth- and normal-aware 2x2 bilinear sample of ao_history_previous (no Catmull-Rom ringing
+// and no recursive À-Trous diffusion across settled frames; fresh disocclusion is denoised in p3b..p3e).
+fn sample_rt_gi_history_bilateral(
     prev_uv: vec2<f32>,
     half_dims: vec2<i32>,
     half_dims_f: vec2<f32>,
+    full_dims: vec2<i32>,
     ref_lin_z: f32,
     ref_normal: vec3<f32>,
-    cur_uv: vec2<f32>,
-    frame_idx: u32
+    cur_uv: vec2<f32>
 ) -> vec4<f32> {
     let max_t = half_dims - vec2<i32>(1);
-    let center_t = clamp(vec2<i32>(prev_uv * half_dims_f), vec2<i32>(0), max_t);
-    let stride = 1 << (frame_idx % 3u);
+    let pos = prev_uv * half_dims_f - vec2<f32>(0.5);
+    let i0 = vec2<i32>(floor(pos));
+    let f = fract(pos);
     let use_cur_normal = length(prev_uv - cur_uv) < 0.025;
     let z_scale = max(ref_lin_z * 0.08, 0.2);
 
     var acc = vec4<f32>(0.0);
     var w_sum = 0.0;
-    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-            let off = vec2<i32>(dx, dy) * stride;
-            let tt = clamp(center_t + off, vec2<i32>(0), max_t);
+    for (var dy: i32 = 0; dy <= 1; dy = dy + 1) {
+        for (var dx: i32 = 0; dx <= 1; dx = dx + 1) {
+            let tt = clamp(i0 + vec2<i32>(dx, dy), vec2<i32>(0), max_t);
             let m = unpack_ao_meta(textureLoad(ao_meta_previous, tt, 0).x);
             if (m.x <= 0.0 || m.y <= 0.0) {
                 continue;
             }
-            let kw = select(1.0, 0.65, dx != 0 || dy != 0) * select(1.0, 0.7, dx != 0 && dy != 0);
+            let bil = select(1.0 - f.x, f.x, dx == 1) * select(1.0 - f.y, f.y, dy == 1);
             let zw = exp2(-4.0 * abs(m.x - ref_lin_z) / z_scale);
             var nw = 1.0;
-            if (use_cur_normal && (dx != 0 || dy != 0)) {
-                let n_nbr = decode_opaque_surface_normal(tt * 2, half_dims * 2);
+            if (use_cur_normal) {
+                let n_nbr = decode_opaque_surface_normal(tt * 2, full_dims);
                 nw = pow4(clamp01(dot(n_nbr, ref_normal)));
             }
-            let w = kw * zw * nw;
+            let w = bil * zw * nw;
             acc += max(textureLoad(ao_history_previous, tt, 0), vec4<f32>(0.0)) * w;
             w_sum += w;
         }
@@ -414,8 +414,8 @@ fn compute(input: ComputeInput) {
         && all(prev_screen.xy <= vec2<f32>(1.0))) {
         var history: vec4<f32>;
         if (is_rt_gi_full) {
-            history = filter_rt_gi_history_atrous(
-                prev_screen.xy, half_dims, half_dims_f, lin_z, world_normal, uv, frame.frame_index
+            history = sample_rt_gi_history_bilateral(
+                prev_screen.xy, half_dims, half_dims_f, full_dims, lin_z, world_normal, uv
             );
         } else {
             history = max(

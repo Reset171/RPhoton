@@ -66,6 +66,8 @@ struct RayState {
     blocked: bool,
     hit_dist: f32,
     in_water: bool,
+    water_dist: f32,
+    water_tint: vec3<f32>,
 };
 
 fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
@@ -81,11 +83,20 @@ fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
         if (candidate_fluid(c) == 1u) {
             if (c.distance > 0.05) {
                 (*state).in_water = true;
+                if (c.distance < (*state).water_dist) {
+                    (*state).water_dist = c.distance;
+                    (*state).water_tint = candidate_tint(c).rgb;
+                }
             }
             return RAY_PASS;
         }
         let mid = candidate_material(c);
-        if (mid >= MAT_TINT_GLASS_MIN && mid <= MAT_TINT_GLASS_MAX) {
+        if (mid == MAT_TINTED_GLASS) {
+            (*state).blocked = true;
+            (*state).hit_dist = min((*state).hit_dist, c.distance);
+            return RAY_STOP;
+        }
+        if (opt_shadow_color() && mid >= MAT_TINT_GLASS_MIN && mid <= MAT_TINT_GLASS_MAX) {
             let alb = candidate_albedo(c);
             let srgb_c = pow(clamp01_3(alb.rgb), vec3<f32>(1.0 / 2.2));
             let glass_tint = rec709_to_working(srgb_eotf_inv(mix(vec3<f32>(1.0), srgb_c, clamp01(alb.a))));
@@ -168,7 +179,7 @@ fn get_block_lighting(
                 if (facing <= 0.0) {
                     continue;
                 }
-                var state = RayState(vec3<f32>(1.0), false, 1e6, false);
+                var state = RayState(vec3<f32>(1.0), false, 1e6, false, 1e6, vec3<f32>(1.0));
                 let reach = rt_ray_block_entry(origin, dir, rl.position) - 0.01;
                 if (reach > 0.0) {
                     let _hit = trace_step(origin, dir, reach, RAY_SOLID | RAY_TRANSLUCENT, &state);

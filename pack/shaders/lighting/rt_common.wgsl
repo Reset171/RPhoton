@@ -97,7 +97,7 @@ fn rt_eval_hit_emission(hit: RayHit, alb_working: vec3<f32>) -> vec3<f32> {
     if (em_factor <= EPS) {
         return vec3<f32>(0.0);
     }
-    return alb_working * (em_factor * 40.0 * emission_strength);
+    return alb_working * (em_factor * 40.0 * emission_strength * RCP_PI);
 }
 
 fn rt_eval_hit_colored_emitters(scene_pos: vec3<f32>, hit_normal: vec3<f32>, dir_lighting: f32) -> vec3<f32> {
@@ -141,9 +141,6 @@ fn rt_eval_hit_radiance(
         alb_lin709 = vec3<f32>(1.0);
     }
     var alb_working = rec709_to_working(alb_lin709);
-    if (hit.entity) {
-        alb_working *= clamp(hit.shade, 0.25, 1.0);
-    }
 
     let hit_light = clamp01_2(hit.light);
     let hit_ao = select(1.0, clamp(hit.ao, 0.15, 1.0), !hit.entity);
@@ -176,8 +173,9 @@ fn rt_eval_hit_radiance(
         frame.time
     );
     var block_l = (bl_falloff * dir_lighting) * (BLOCKLIGHT_SCALE * bl_color);
-    if (use_colored_lights) {
-        let colored = rt_eval_hit_colored_emitters(hit.position, hit.normal, dir_lighting);
+    if (use_colored_lights && hit_light.x > 0.01) {
+        let colored = rt_eval_hit_colored_emitters(hit.position, hit.normal, dir_lighting)
+            * smoothstep(0.0, 0.125, hit_light.x);
         let vanilla_contrib = exp2(-4.0 * dot(colored, LUMINANCE_REC2020));
         block_l = colored + block_l * vanilla_contrib;
     }

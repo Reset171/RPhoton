@@ -36,12 +36,12 @@ fn ao_atrous_filter_pass(src: texture_2d<f32>, uv: vec2<f32>, stride: i32) -> ve
     }
 
     // Full cross-tile blur on freshly disoccluded whip-turn pixels (age 1..2), tapering smoothly
-    // so settled frames (age >= 7.5) keep crisp contact corners across temporal feedback.
+    // to 0.0 once settled (age >= 7.5) so temporal feedback never accumulates recursive diffusion.
     let fresh = 1.0 - smoothstep(1.5, 7.5, center_age);
-    if (fresh <= 0.01 && stride > 1) {
+    if (fresh <= 0.01) {
         return center_val;
     }
-    let nbr_gain = select(fresh, mix(0.08, 1.0, fresh), stride == 1);
+    let nbr_gain = fresh;
 
     let full_dims = vec2<i32>(textureDimensions(scene_surface));
     let center_n = ao_atrous_decode_normal(center_t * 2, full_dims);

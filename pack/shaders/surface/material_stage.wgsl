@@ -328,6 +328,7 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
             view_pos,
             world_pos,
             normal,
+            flat_normal,
             world_dir,
             light_levels.y,
             light_col,
@@ -661,7 +662,8 @@ fn material(input: MaterialInput) -> Surface {
 
     // Store surface normal, smoothness, and packed metadata for p3_ao and p4 SSR/Purkinje
     let smoothness = clamp01(1.0 - sqrt(clamp01(mat.roughness)));
-    let surf_data = pack_surface_data(light_levels, mat.ssr_multiplier, mat.is_metal, mat.f0);
+    let packed_f0 = select(mat.f0, mat.f0 * mat.albedo, mat.is_hardcoded_metal);
+    let surf_data = pack_surface_data(light_levels, mat.ssr_multiplier, mat.is_metal, packed_f0);
     set_surface(normal, smoothness, surf_data);
 
     let out_lin709 = max0_3(working_to_rec709(color));
