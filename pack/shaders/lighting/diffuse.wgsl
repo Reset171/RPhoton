@@ -24,12 +24,16 @@ struct RayState {
     in_water: bool,
     water_dist: f32,
     water_tint: vec3<f32>,
+    early_exit: bool,
 };
 
 fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
     if (c.layer == RAY_SOLID || c.layer == RAY_ENTITY) {
         if (candidate_stops(c)) {
             (*state).blocked = true;
+            if ((*state).early_exit) {
+                return RAY_STOP | RAY_END;
+            }
             (*state).hit_dist = min((*state).hit_dist, c.distance);
             return RAY_STOP;
         }
@@ -49,6 +53,9 @@ fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
         let mid = candidate_material(c);
         if (mid == MAT_TINTED_GLASS) {
             (*state).blocked = true;
+            if ((*state).early_exit) {
+                return RAY_STOP | RAY_END;
+            }
             (*state).hit_dist = min((*state).hit_dist, c.distance);
             return RAY_STOP;
         }
@@ -96,6 +103,12 @@ fn get_block_lighting(
         return mc_blocklight;
     }
 
+    // Fast exit beyond 64-block LPV/RT light grid radius (dist_fade == 1.0 -> pure mc_blocklight)
+    let scene_max = max_of3(abs(scene_pos));
+    if (scene_max >= 64.0) {
+        return mc_blocklight;
+    }
+
     // Tier 1: Horizon [[lights]] 3D grid + [[particle_lights]] / held dynamic colored light
     // Calibrated 1:1 against Photon LPV (blocklight.glsl:34-40: 1.25 * BLOCKLIGHT_I * ao)
     let grid_sample = block_light_color(scene_pos + flat_normal * 0.5);
@@ -111,14 +124,19 @@ fn get_block_lighting(
         lpv_blocklight = chroma * lpv_energy * clamp01(grid_sample.a * 1.8);
     }
 
-    // Tier 2 (Custom RT Block Lights / Ultra + hardware RT): trace nearby emitters through stained glass
-    if (rt_is_active() && opt_rt_block_lights()) {
+    // Tier 2 (Custom RT Block Lights / Ultra + hardware RT): hardware-accelerated occlusion against solid walls.
+    // Skip pixels with zero vanilla blocklight (outside emitter reach or behind opaque walls).
+    if (rt_is_active() && opt_rt_block_lights() && light_levels.x > 0.002 && ray_light_count() > 0u) {
         let cell_range = ray_lights_near(scene_pos);
-        let count = min(cell_range.y, 16u);
+        let count = min(cell_range.y, 12u);
         if (count > 0u) {
-            var rt_accum = vec3<f32>(0.0);
+            var rt_accum_709 = vec3<f32>(0.0);
+            var traced: u32 = 0u;
             let origin = scene_pos + flat_normal * 0.03;
             for (var i: u32 = 0u; i < count; i = i + 1u) {
+                if (traced >= 8u) {
+                    break;
+                }
                 let li = ray_light_at(cell_range.x + i);
                 let rl = ray_light(li);
                 if (rl.level <= 0.0) {
@@ -126,27 +144,30 @@ fn get_block_lighting(
                 }
                 let to_l = rl.position - origin;
                 let dist_sq = dot(to_l, to_l);
-                let dist = sqrt(max(dist_sq, EPS));
-                if (dist >= rl.level) {
+                if (dist_sq >= rl.level * rl.level) {
                     continue;
                 }
-                let dir = to_l / dist;
-                let facing = dot(flat_normal, dir);
-                if (facing <= 0.0) {
+                let facing_unnorm = dot(flat_normal, to_l);
+                if (facing_unnorm <= 0.0) {
                     continue;
                 }
-                var state = RayState(vec3<f32>(1.0), false, 1e6, false, 1e6, vec3<f32>(1.0));
+                let inv_dist = inverseSqrt(max(dist_sq, EPS));
+                let dist = dist_sq * inv_dist;
+                let dir = to_l * inv_dist;
+                let facing = facing_unnorm * inv_dist;
+                let ndl = facing * 0.75 + 0.25;
+                let att = sqr(clamp01(1.0 - dist / rl.level)) / (1.0 + 0.35 * dist_sq);
+                let weight = att * ndl;
+                if (weight < 0.003) {
+                    continue;
+                }
+                traced = traced + 1u;
                 let reach = rt_ray_block_entry(origin, dir, rl.position) - 0.01;
-                if (reach > 0.0) {
-                    let _hit = trace_step(origin, dir, reach, RAY_SOLID | RAY_TRANSLUCENT, &state);
-                }
-                if (!state.blocked) {
-                    let ndl = facing * 0.75 + 0.25;
-                    let att = sqr(clamp01(1.0 - dist / rl.level)) / (1.0 + 0.35 * dist_sq);
-                    let lc = rec709_to_working(max0_3(rl.color));
-                    rt_accum += lc * state.tint * (att * ndl * 4.5 * blocklight_i);
+                if (reach <= 0.0 || !trace_any(origin, dir, reach)) {
+                    rt_accum_709 += max0_3(rl.color) * weight;
                 }
             }
+            let rt_accum = rec709_to_working(rt_accum_709) * (4.5 * blocklight_i);
             let rt_mix = select(0.65, 0.75, !opt_colored_lights());
             lpv_blocklight = mix(lpv_blocklight, rt_accum * ao * directional_lighting, rt_mix);
         }
@@ -164,7 +185,7 @@ fn get_block_lighting(
     let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;
 
-    let dist_fade = linear_step(0.75, 1.0, max_of3(abs(scene_pos)) / 64.0);
+    let dist_fade = linear_step(0.75, 1.0, scene_max * (1.0 / 64.0));
     return mix(lpv_blocklight, mc_blocklight, dist_fade);
 }
 

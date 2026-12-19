@@ -1,10 +1,14 @@
 // RPhoton colored blocklight volumetric fog (LPV VL).
 // Ported from Photon Shaders include/fog/lpv_fog.glsl using Horizon API 0.2's RT spatial light grid
 // (`ray_lights_near` / `ray_light_at` / `ray_light`, since `block_light_color` is unavailable in [[post]]).
+// Uses low-register importance-split stratified sampling (always evaluates the strongest cell source
+// + 2 stratified sources from the remainder) so clusters like Nether portals stay unbiased while
+// cutting storage-buffer light fetches ~8x vs naive 16x12 marching.
 
-const LPV_VL_STEPS: u32 = 16u;
-const LPV_VL_STEP_RATIO: f32 = 1.12;
+const LPV_VL_STEPS: u32 = 8u;
+const LPV_VL_STEP_RATIO: f32 = 1.28;
 const LPV_VL_MAX_DISTANCE: f32 = 64.0;
+const LPV_VL_MAX_CELL_LIGHTS: u32 = 12u;
 const LPV_VL_INTENSITY_OVERWORLD: f32 = 1.0;
 const LPV_VL_INTENSITY_UNDERGROUND: f32 = 1.0;
 const LPV_VL_INTENSITY_NETHER: f32 = 1.0;
@@ -64,31 +68,50 @@ fn lpv_fog_coefficients(
     return LpvFogCoeff(scat, ext);
 }
 
-fn lpv_fog_sample_rt_lights(scene_pos: vec3<f32>) -> vec3<f32> {
+fn lpv_eval_one_light_709(cell_start: u32, idx: u32, scene_pos: vec3<f32>) -> vec3<f32> {
+    let rl = ray_light(ray_light_at(cell_start + idx));
+    if (rl.level <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let dvec = rl.position - scene_pos;
+    let d2 = dot(dvec, dvec);
+    if (d2 >= rl.level * rl.level) {
+        return vec3<f32>(0.0);
+    }
+    let dist = sqrt(max(d2, EPS));
+    let lin = clamp01(1.0 - dist / rl.level);
+    let att = (lin * lin) / (1.0 + 0.06 * d2);
+    return max0_3(rl.color) * att;
+}
+
+fn lpv_fog_sample_rt_lights(scene_pos: vec3<f32>, step_hash: u32) -> vec3<f32> {
     let cell_range = ray_lights_near(scene_pos);
-    let count = min(cell_range.y, 12u);
+    let count = min(cell_range.y, LPV_VL_MAX_CELL_LIGHTS);
     if (count == 0u) {
         return vec3<f32>(0.0);
     }
-    var acc = vec3<f32>(0.0);
-    for (var i: u32 = 0u; i < count; i = i + 1u) {
-        let li = ray_light_at(cell_range.x + i);
-        let rl = ray_light(li);
-        if (rl.level <= 0.0) {
-            continue;
+    // Always evaluate the strongest cell light (index 0, sorted by Horizon) with zero variance.
+    var acc_709 = lpv_eval_one_light_709(cell_range.x, 0u, scene_pos);
+    if (count > 1u) {
+        let rem = count - 1u;
+        if (rem <= 2u) {
+            acc_709 += lpv_eval_one_light_709(cell_range.x, 1u, scene_pos);
+            if (rem == 2u) {
+                acc_709 += lpv_eval_one_light_709(cell_range.x, 2u, scene_pos);
+            }
+        } else {
+            // Unbiased 2-sample stratified estimate over remaining sources [1 .. count-1]
+            let s0 = step_hash % rem;
+            let s1 = (s0 + (rem >> 1u)) % rem;
+            let est = lpv_eval_one_light_709(cell_range.x, 1u + s0, scene_pos)
+                    + lpv_eval_one_light_709(cell_range.x, 1u + s1, scene_pos);
+            acc_709 += est * (f32(rem) * 0.5);
         }
-        let dvec = rl.position - scene_pos;
-        let d2 = dot(dvec, dvec);
-        let dist = sqrt(max(d2, EPS));
-        if (dist >= rl.level) {
-            continue;
-        }
-        let lin = clamp01(1.0 - dist / rl.level);
-        // Match Photon flood-fill LPV propagation falloff (scaled by blocklight_i)
-        let att = (lin * lin) / (1.0 + 0.06 * d2);
-        acc += rec709_to_working(max0_3(rl.color)) * (att * 3.0 * blocklight_i);
     }
-    return acc;
+    if (max_of3(acc_709) <= EPS) {
+        return vec3<f32>(0.0);
+    }
+    return rec709_to_working(acc_709) * (3.0 * blocklight_i);
 }
 
 fn get_lpv_fog_scattering(
@@ -98,7 +121,7 @@ fn get_lpv_fog_scattering(
     fog_params: OverworldFogParameters,
     ambient_col: vec3<f32>
 ) -> vec3<f32> {
-    if (!lpv_vl_on || !rt_enabled || frame.has_ray_tracing == 0u) {
+    if (!lpv_vl_on || !rt_enabled || frame.has_ray_tracing == 0u || ray_light_count() == 0u) {
         return vec3<f32>(0.0);
     }
 
@@ -122,14 +145,15 @@ fn get_lpv_fog_scattering(
 
     var inscattered = vec3<f32>(0.0);
     var transmittance = vec3<f32>(1.0);
+    let base_hash = u32(dither * 65535.0) + frame.frame_index * 7u;
 
     for (var i: u32 = 0u; i < LPV_VL_STEPS; i = i + 1u) {
         let sample_world = ray_pos + world_dir * (dither * step_length);
         let sample_scene = sample_world - frame.camera_position;
 
-        let dist_fac = 0.1 + 0.9 * clamp01(length_squared3(sample_scene) * (1.0 / (32.0 * 32.0)));
-        let raw_light = lpv_fog_sample_rt_lights(sample_scene);
+        let raw_light = lpv_fog_sample_rt_lights(sample_scene, base_hash + i * 5u);
         if (max_of3(raw_light) > EPS) {
+            let dist_fac = 0.1 + 0.9 * clamp01(length_squared3(sample_scene) * (1.0 / (32.0 * 32.0)));
             var light = sqrt(max0_3(raw_light));
             light *= sqrt(sqrt(light));
             let coeff = lpv_fog_coefficients(sample_world, fog_params, ambient_col);

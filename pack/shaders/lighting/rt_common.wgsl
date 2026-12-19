@@ -101,9 +101,15 @@ fn rt_eval_hit_emission(hit: RayHit, alb_working: vec3<f32>) -> vec3<f32> {
 }
 
 fn rt_eval_hit_colored_emitters(scene_pos: vec3<f32>, hit_normal: vec3<f32>, dir_lighting: f32) -> vec3<f32> {
+    if (ray_light_count() == 0u) {
+        return vec3<f32>(0.0);
+    }
     let cell_range = ray_lights_near(scene_pos);
-    let count = min(cell_range.y, 10u);
-    var acc = vec3<f32>(0.0);
+    let count = min(cell_range.y, 8u);
+    if (count == 0u) {
+        return vec3<f32>(0.0);
+    }
+    var acc_709 = vec3<f32>(0.0);
     for (var i: u32 = 0u; i < count; i = i + 1u) {
         let li = ray_light_at(cell_range.x + i);
         let rl = ray_light(li);
@@ -112,21 +118,21 @@ fn rt_eval_hit_colored_emitters(scene_pos: vec3<f32>, hit_normal: vec3<f32>, dir
         }
         let to_l = rl.position - scene_pos;
         let dist_sq = dot(to_l, to_l);
-        let dist = sqrt(max(dist_sq, EPS));
-        if (dist >= rl.level) {
+        if (dist_sq >= rl.level * rl.level) {
             continue;
         }
-        let dir = to_l / dist;
-        let facing = dot(hit_normal, dir);
-        if (facing <= 0.0) {
+        let facing_unnorm = dot(hit_normal, to_l);
+        if (facing_unnorm <= 0.0) {
             continue;
         }
+        let inv_dist = inverseSqrt(max(dist_sq, EPS));
+        let dist = dist_sq * inv_dist;
+        let facing = facing_unnorm * inv_dist;
         let ndl = facing * 0.75 + 0.25;
         let att = sqr(clamp01(1.0 - dist / rl.level)) / (1.0 + 0.35 * dist_sq);
-        let lc = rec709_to_working(max0_3(rl.color));
-        acc += lc * (att * ndl * 3.8 * blocklight_i);
+        acc_709 += max0_3(rl.color) * (att * ndl);
     }
-    return acc * dir_lighting;
+    return rec709_to_working(acc_709) * (3.8 * blocklight_i * dir_lighting);
 }
 
 // Compute physical Rec.2020 HDR radiance leaving a RayHit surface.

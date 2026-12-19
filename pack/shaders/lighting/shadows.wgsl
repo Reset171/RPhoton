@@ -426,7 +426,7 @@ fn get_filtered_shadows(
         let far_reach = min(max(frame.ray_distance * 1.45, 64.0), 384.0);
         let rt_reach = select(10.0, far_reach, full_rt_active || contact_needs_far);
         let rt_layers = rt_layer_mask(true, full_rt_active || use_color || opt_water_caustics());
-        var state = RayState(vec3<f32>(1.0), false, 1e6, false, 1e6, vec3<f32>(1.0));
+        var state = RayState(vec3<f32>(1.0), false, 1e6, false, 1e6, vec3<f32>(1.0), sss_amount <= EPS);
         let rh = trace_step(rt_origin, cone_dir, rt_reach, rt_layers, &state);
         if (state.blocked) {
             rt_blocked = true;
