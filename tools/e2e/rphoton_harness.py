@@ -59,48 +59,54 @@ def cleanup_stale_sockets(prefix: str = "rphoton_iso_") -> int:
     return removed
 
 
-def _write_still_configs(player_dir: Path, *, render_distance: int = 10, hdr: bool = False) -> None:
+def _write_still_configs(
+    player_dir: Path,
+    *,
+    render_distance: int = 10,
+    hdr: bool = False,
+    uncapped: bool = False,
+) -> None:
     """Write deterministic options.txt and horizon-graphics.txt inside the temp player dir."""
-    options_txt = "\n".join(
-        [
-            "version:4900",
-            "chunkSectionFadeInTime:0.0",
-            f"renderDistance:{int(render_distance)}",
-            "fov:0.0",
-            "gamma:0.5",
-            "bobView:false",
-            "enableVsync:false",
-            'graphicsPreset:"custom"',
-            "entityShadows:true",
-            "ao:true",
-            "vignette:false",
-            "biomeBlendRadius:2",
-            "tutorialStep:none",
-            "autoJump:false",
-        ]
-    )
-    (player_dir / "options.txt").write_text(options_txt + "\n", encoding="utf-8")
+    opts = [
+        "version:4900",
+        "chunkSectionFadeInTime:0.0",
+        f"renderDistance:{int(render_distance)}",
+        "fov:0.0",
+        "gamma:0.5",
+        "bobView:false",
+        "enableVsync:false",
+        'graphicsPreset:"custom"',
+        "entityShadows:true",
+        "ao:true",
+        "vignette:false",
+        "biomeBlendRadius:2",
+        "tutorialStep:none",
+        "autoJump:false",
+    ]
+    if uncapped:
+        opts.extend(["maxFps:260", 'inactivityFpsLimit:"minimized"'])
+    (player_dir / "options.txt").write_text("\n".join(opts) + "\n", encoding="utf-8")
 
-    graphics_txt = "\n".join(
-        [
-            "preset:custom",
-            "lodDistance:0",
-            "shadowCache:false",
-            "taa:false",
-            "fxaa:false",
-            "upscaling:native",
-            "frameGeneration:off",
-            "resolutionScale:100",
-            "dynamicResolution:false",
-            "workers:1",
-            "sky:true",
-            "fog:true",
-            "weather:true",
-            "animatedTextures:true",
-            f"hdr:{'on' if hdr else 'off'}",
-        ]
-    )
-    (player_dir / "horizon-graphics.txt").write_text(graphics_txt + "\n", encoding="utf-8")
+    gfx = [
+        "preset:custom",
+        "lodDistance:0",
+        "shadowCache:false",
+        "taa:false",
+        "fxaa:false",
+        "upscaling:native",
+        "frameGeneration:off",
+        "resolutionScale:100",
+        "dynamicResolution:false",
+        f"workers:{0 if uncapped else 1}",
+        "sky:true",
+        "fog:true",
+        "weather:true",
+        "animatedTextures:true",
+        f"hdr:{'on' if hdr else 'off'}",
+    ]
+    if uncapped:
+        gfx.append("batteryMode:false")
+    (player_dir / "horizon-graphics.txt").write_text("\n".join(gfx) + "\n", encoding="utf-8")
 
 
 class RPhotonHarness:
@@ -120,6 +126,7 @@ class RPhotonHarness:
         still: bool = True,
         ray_tracing: bool | None = None,
         keep_world: bool = False,
+        uncapped: bool = False,
     ) -> None:
         self.inst_id, self.inst_home = resolve_target_instance(
             pack_id=DEFAULT_PACK_ID, instance=instance
@@ -134,6 +141,7 @@ class RPhotonHarness:
         self.still = bool(still)
         self.ray_tracing = ray_tracing
         self.keep_world = bool(keep_world)
+        self.uncapped = bool(uncapped)
 
         self.socket_path = make_isolated_socket()
         self.player_dir: Path | None = None
@@ -170,7 +178,12 @@ class RPhotonHarness:
 
     def start(self, timeout: int = DEFAULT_CONNECT_TIMEOUT) -> None:
         self.player_dir = Path(tempfile.mkdtemp(prefix="rphoton_player_"))
-        _write_still_configs(self.player_dir, render_distance=self.render_distance, hdr=self.hdr)
+        _write_still_configs(
+            self.player_dir,
+            render_distance=self.render_distance,
+            hdr=self.hdr,
+            uncapped=self.uncapped,
+        )
         # Also ensure the instance-level graphics config satisfies screenshot-sequence preconditions
         # without touching user worlds or unrelated instances.
         inst_gfx = self.inst_home / "horizon-graphics.txt"
@@ -389,9 +402,9 @@ class RPhotonHarness:
             f"{last_res} | chat={chat_tail}"
         )
 
-    def gpu_passes_bench(self, seconds: float = 2.0) -> dict[str, Any]:
-        self.raw("gpu-passes detail")
-        res = self.raw(f"bench {seconds:.1f}")
+    def gpu_passes_bench(self, seconds: float = 2.0, *, mode: str = "detail") -> dict[str, Any]:
+        self.raw(f"gpu-passes {mode}")
+        res = self.raw(f"bench {seconds:.2f}")
         self.raw("gpu-passes off")
         return res
 
