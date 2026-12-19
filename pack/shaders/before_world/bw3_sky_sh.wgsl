@@ -1,5 +1,5 @@
 // RPhoton before_world pass 3:
-// Reduces the 383x216 omnidirectional sky_map (with clouds & aurora) into
+// Reduces the 191x108 omnidirectional sky_map (with clouds & aurora) into
 // 9 order-2 Spherical Harmonics coefficients (sky_sh_buf[0..8]) + zenith irradiance
 // (sky_sh_buf[9]) with temporal smoothing (alpha = 0.05).
 // Ported 1:1 from Photon Shaders program/d4a_generate_sky_sh.csh.

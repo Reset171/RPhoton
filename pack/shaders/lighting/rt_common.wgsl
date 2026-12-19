@@ -68,7 +68,7 @@ fn rt_eval_hit_sky_ambient(normal: vec3<f32>, skylight: f32, dir_lighting: f32) 
         let eval_col = max0_3(sh_evaluate_irradiance(sh, normal, 1.0));
         amb = mix(up_col, eval_col, sqr(skylight));
     } else {
-        let raw_amb = textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb;
+        let raw_amb = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
         amb = raw_amb * select(1.0, skylight_i, is_overworld);
     }
     if (frame.dimension == -1) {
@@ -229,7 +229,7 @@ fn rt_apply_reflection_fog(
     );
     let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
     let ambient_col = select(
-        textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb,
+        textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
         sky_sh_buf[9].rgb,
         sh_skylight
     );

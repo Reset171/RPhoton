@@ -1,7 +1,7 @@
 // RPhoton before_world pass 2:
-// Renders 383x216 omnidirectional sky_map (rgba16float) WITH volumetric & planar clouds,
+// Renders 191x108 omnidirectional sky_map (rgba16float) WITH volumetric & planar clouds,
 // aurora, and crepuscular rays for reflections and SH lighting.
-// Stores direct light_color at texel (383, 0) and ambient_color/sky_color at texel (383, 1).
+// Stores direct light_color at texel (191, 0) and ambient_color/sky_color at texel (191, 1).
 // Ported 1:1 from Photon Shaders program/d0_sky_map.{vsh,fsh}.
 
 fn compute(input: ComputeInput) {

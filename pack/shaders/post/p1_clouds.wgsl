@@ -58,7 +58,7 @@ fn compute(input: ComputeInput) {
 
     let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
     let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
-    let sky_col = textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb;
+    let sky_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
     let time_misc = frame_state_buf[FS_TIME_MISC];
     let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
     let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;

@@ -456,7 +456,7 @@ fn compute(input: ComputeInput) {
         if (sh_skylight) {
             ambient_col = sky_sh_buf[9].rgb;
         } else {
-            ambient_col = textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb;
+            ambient_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
         }
     }
 

@@ -187,7 +187,7 @@ keep = "view"
 [[resource]]
 name = "sky_map"
 format = "rgba16float"
-size = [384, 216]
+size = [192, 108]
 keep = "view"
 
 [[resource]]
@@ -305,7 +305,7 @@ files = [
   "shaders/sky/clouds_march.wgsl",
   "shaders/fog/overworld_fog.wgsl",
 ]
-dispatch = [384, 216, 1]
+dispatch = [192, 108, 1]
 workgroup = [8, 8, 1]
 reads = ["frame_state_buf", "scattering_buf", "cloud_shadow_map"]
 writes = ["sky_map"]

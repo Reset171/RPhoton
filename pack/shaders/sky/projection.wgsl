@@ -4,21 +4,17 @@
 const SKY_MAP_WIDTH: i32 = 191;
 const SKY_MAP_HEIGHT: i32 = 108;
 const SKY_MAP_PIXEL_SIZE: vec2<f32> = vec2<f32>(1.0 / 191.0, 1.0 / 108.0);
-// RPhoton renders the kept sky_map at 384x216 (383 sky columns + 1 metadata column) for sharper
-// mirror reflections while keeping Photon's exact project_sky/unproject_sky parity math.
-const SKY_MAP_TEX_W: f32 = 384.0;
-const SKY_MAP_TEX_H: f32 = 216.0;
-const SKY_MAP_DATA_X: i32 = 383;
-const SKY_MAP_UV_FROM_PROJ_X: f32 = (192.0 / 191.0) * (383.0 / 384.0);
-const SKY_MAP_PROJ_FROM_UV_X: f32 = (384.0 / 383.0) * (191.0 / 192.0);
+// 1:1 with Photon: 192x108 sky_map (191 sky columns + 1 metadata column at x = 191).
+const SKY_MAP_TEX_W: f32 = 192.0;
+const SKY_MAP_TEX_H: f32 = 108.0;
+const SKY_MAP_DATA_X: i32 = 191;
 
 fn sky_map_uv_from_dir(direction: vec3<f32>) -> vec2<f32> {
-    let p = project_sky(direction);
-    return vec2<f32>(p.x * SKY_MAP_UV_FROM_PROJ_X, p.y);
+    return project_sky(direction);
 }
 
 fn sky_map_dir_from_uv(uv: vec2<f32>) -> vec3<f32> {
-    return unproject_sky(vec2<f32>(uv.x * SKY_MAP_PROJ_FROM_UV_X, uv.y));
+    return unproject_sky(uv);
 }
 
 fn project_sky(direction: vec3<f32>) -> vec2<f32> {
