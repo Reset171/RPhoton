@@ -119,7 +119,10 @@ fn compute_biome_state(
     );
     let is_pale_climate = arid < 0.5 && taiga < 0.5 && snowy < 0.5 && jungle < 0.5 && swamp < 0.5
         && temperature >= 0.65 && temperature <= 0.75 && downfall >= 0.75 && downfall <= 0.85;
-    let pale_grey_sky = sky_color.b > 1e-4 && sky_color.r > sky_color.b * 0.75;
+    // Horizon API 0.2 provides frame.sky_color in linear BT.709 (pow 2.2): recover sRGB before
+    // comparing R/B ratio so pale_garden (#b9b9b9) separates cleanly from forest (#79a6ff).
+    let sky_srgb = pow(clamp01_3(sky_color), vec3<f32>(1.0 / 2.2));
+    let pale_grey_sky = sky_srgb.b > 0.25 && sky_srgb.r > sky_srgb.b * 0.75;
     let pale_garden = select(0.0, 1.0, is_pale_climate && pale_grey_sky);
     let temperate = clamp01(1.0 - arid - snowy - taiga - jungle - swamp - pale_garden);
 

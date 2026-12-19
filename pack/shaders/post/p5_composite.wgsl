@@ -146,7 +146,7 @@ fn post(input: PostInput) -> vec4<f32> {
             true,
             frame.eye_in,
             frame.blindness,
-            frame.darkness,
+            frame.darkness_factor,
             biome_cave,
             frame.dimension,
             nether_amb
@@ -214,7 +214,7 @@ fn post(input: PostInput) -> vec4<f32> {
                     false,
                     frame.eye_in,
                     frame.blindness,
-                    frame.darkness,
+                    frame.darkness_factor,
                     biome_cave,
                     frame.dimension
                 );

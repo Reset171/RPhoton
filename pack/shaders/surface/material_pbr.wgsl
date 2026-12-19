@@ -4,7 +4,6 @@
 // directional_lightmaps.glsl, and gbuffers_all_solid.fsh.
 
 const SSR_ROUGHNESS_THRESHOLD: f32 = 2.0;
-const DIRECTIONAL_LIGHTMAPS_INTENSITY: f32 = 0.20;
 
 struct Material {
     albedo: vec3<f32>,
@@ -492,6 +491,33 @@ fn material_from(
     }
 
     return m;
+}
+
+fn resolve_sprite_material_id(mat_id: u32, flat_normal: vec3<f32>, block_emission: f32) -> u32 {
+    if (mat_id == 20u) {
+        if (abs(flat_normal.x) > 0.5) { return 19u; }
+        if (abs(flat_normal.z) > 0.5) { return 21u; }
+        return 20u;
+    }
+    if (mat_id == 24u) {
+        if (abs(flat_normal.x) > 0.5) { return 23u; }
+        if (abs(flat_normal.z) > 0.5) { return 25u; }
+        return 24u;
+    }
+    if (mat_id == MAT_LIGHT_REDSTONE_ORE) {
+        return select(0u, MAT_LIGHT_REDSTONE, block_emission > EPS);
+    }
+    return mat_id;
+}
+
+fn gate_shared_emitter_emission(mat_id: u32, block_emission: f32, emission_in: vec3<f32>) -> vec3<f32> {
+    if (block_emission <= EPS
+        && (mat_id == MAT_LIGHT_CANDLES
+            || mat_id == MAT_LIGHT_SEA_PICKLE
+            || mat_id == MAT_LIGHT_GLOWSTONE)) {
+        return vec3<f32>(0.0);
+    }
+    return emission_in;
 }
 
 // --- Rain puddles (1:1 with Photon include/surface/rain_puddles.glsl) ---

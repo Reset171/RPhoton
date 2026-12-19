@@ -124,7 +124,7 @@ fn get_block_lighting(
         light_levels.y,
         ao,
         time_noon,
-        frame.darkness,
+        frame.darkness_factor,
         frame.time
     );
     let mc_blocklight = (bl_falloff * directional_lighting) * (BLOCKLIGHT_SCALE * bl_color);
@@ -205,7 +205,7 @@ fn get_block_lighting(
     let vanilla_contrib = exp2(-4.0 * dot(lpv_blocklight, LUMINANCE_REC2020));
     lpv_blocklight += mc_blocklight * vanilla_contrib;
 
-    let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness) * 0.75 + 0.25;
+    let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;
 
     let dist_fade = linear_step(0.75, 1.0, max_of3(abs(scene_pos)) / 64.0);
@@ -363,7 +363,7 @@ fn get_diffuse_lighting(
     if (frame.dimension == 0) {
         lighting += 0.15 * CAVE_LIGHTING_I * directional_lighting * ao
                   * (1.0 - light_levels.y * light_levels.y)
-                  * (1.0 - 0.7 * frame.darkness);
+                  * (1.0 - 0.7 * frame.darkness_factor);
         lighting += frame.night_vision * NIGHT_VISION_SCALE * directional_lighting * ao;
     }
 
@@ -419,7 +419,7 @@ fn apply_surface_border_and_common_fog(
         false,
         frame.eye_in,
         frame.blindness,
-        frame.darkness,
+        frame.darkness_factor,
         biome_cave,
         frame.dimension,
         nether_amb

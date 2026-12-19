@@ -61,7 +61,6 @@ class TestCustomRtManifest(unittest.TestCase):
         rt_ids = [
             "rt_enabled",
             "rt_reflections_mode",
-            "rt_reflection_samples",
             "rt_reflection_distance",
             "rt_shadows_mode",
             "rt_shadow_softness",

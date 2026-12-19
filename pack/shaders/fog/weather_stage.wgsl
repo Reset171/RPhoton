@@ -9,8 +9,10 @@ fn weather(input: WeatherInput) -> vec4<f32> {
     let rain_col = mix(0.033, 0.66, s) * SUNLIGHT_COL * WEATHER_TINT;
     let snow_col = mix(0.5, 1.60, s) * SUNLIGHT_COL * WEATHER_TINT;
 
-    let slant_tag = select(0.0, 0.0, slanted_rain);
-    let weather_working = select(rain_col, snow_col, input.snow) + vec3<f32>(slant_tag);
+    // Preserve texture/vertex tint variation and local light attenuation (1:1 with Photon gbuffers_weather.fsh)
+    let tex_tint = mix(vec3<f32>(1.0), rec709_to_working(clamp(max0_3(input.color.rgb), vec3<f32>(0.35), vec3<f32>(1.2))), 0.35);
+    let light_att = mix(0.35, 1.0, max(clamp01(input.light.x), clamp01(input.light.y)));
+    let weather_working = select(rain_col, snow_col, input.snow) * tex_tint * light_att;
     let opacity = select(rain_opacity, SNOW_OPACITY, input.snow);
     let out_alpha = clamp01(input.color.a * opacity);
 
@@ -20,7 +22,7 @@ fn weather(input: WeatherInput) -> vec4<f32> {
     // Apply distance fade from blindness/darkness/lava/powder snow
     let dist = length(input.position);
     let fade = exp2(-max0(dist - 2.0) * frame.blindness)
-             * exp2(-max0(dist - 8.0) * frame.darkness * 2.0);
+             * exp2(-max0(dist - 8.0) * frame.darkness_factor * 2.0);
     out_lin709 *= fade;
 
     return vec4<f32>(out_lin709, out_alpha);

@@ -39,7 +39,7 @@ fn compute(input: ComputeInput) {
         let daylight_cycle_on = select(0.0, 1.0, prev_valid && ts.world_age > prev_world_age && age_delta < 1.0);
         let world_age_jumped = select(0.0, 1.0, prev_valid && age_delta > 1.0);
 
-        let bs_raw = compute_biome_state(
+        var bs_raw = compute_biome_state(
             frame.temperature,
             frame.downfall,
             frame.precipitation,
@@ -49,6 +49,22 @@ fn compute(input: ComputeInput) {
             frame.sky_color,
             sea_level
         );
+        // Horizon modulates frame.sky_color with time-of-day, rain/thunder, and lightning flashes.
+        // Only update the pale_garden sky-color check under clear daytime sky; otherwise keep the
+        // previously verified state so regular forests never turn grey at dusk/night or in storms.
+        let clear_day_sky = frame.sun_direction.y > 0.25 && frame.rain < 0.05 && frame.thunder < 0.05;
+        if (!clear_day_sky) {
+            let keep_pale = select(0.0, frame_state_buf[FS_BIOME_W1].w, prev_valid && frame.reset_reasons == 0u);
+            let pale_clim = bs_raw.arid < 0.5 && bs_raw.taiga < 0.5 && bs_raw.snowy < 0.5
+                && bs_raw.jungle < 0.5 && bs_raw.swamp < 0.5
+                && frame.temperature >= 0.65 && frame.temperature <= 0.75
+                && frame.downfall >= 0.75 && frame.downfall <= 0.85;
+            bs_raw.pale_garden = select(0.0, keep_pale, pale_clim);
+            bs_raw.temperate = clamp01(
+                1.0 - bs_raw.arid - bs_raw.snowy - bs_raw.taiga
+                    - bs_raw.jungle - bs_raw.swamp - bs_raw.pale_garden
+            );
+        }
         // Smooth biome weights matching Photon shaders.properties smooth(..., 30, 30) / (5, 2) / (10, 10)
         // Snap immediately on load, reset, teleport, or zero delta_time.
         var bs = bs_raw;

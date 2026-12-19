@@ -8,7 +8,6 @@ override profile: u32 = 2u;
 // World & Weather
 override waving_plants: bool = true;
 override waving_leaves: bool = true;
-override slanted_rain: bool = true;
 override rain_opacity: f32 = 0.25;
 const SNOW_OPACITY: f32 = 0.75;
 override sea_level: f32 = 63.0;
@@ -29,9 +28,7 @@ override sun_path_rotation: i32 = -35;
 override shadow_pcf: bool = true;
 override shadow_color_opt: u32 = 0u; // 0=Profile, 1=Off, 2=On
 override shadow_vps_opt: u32 = 0u;   // 0=Profile, 1=Off, 2=On
-override shadow_ssrt_opt: u32 = 0u;  // 0=Profile, 1=Off, 2=On
 override shadow_penumbra_scale: f32 = 1.0;
-const SHADOW_SSRT_STEPS: i32 = 10;
 const PIXELATED_SHADOWS: bool = false;
 override sss_sheen: bool = true;
 override sss_intensity: f32 = 1.0;
@@ -120,7 +117,7 @@ override reflections: bool = true;
 override environment_reflections_opt: u32 = 0u; // 0=Profile, 1=Off, 2=On
 override sky_reflections: bool = true;
 override ssr_roughness_support: bool = true;
-override refraction_mode: u32 = 1u; // 0=Off, 1=All, 2=WaterOnly
+override water_refraction: bool = true;
 const REFRACTION_INTENSITY: f32 = 1.0;
 
 // Water
@@ -173,7 +170,6 @@ override debug_view: u32 = 0u;
 // Custom (Hardware Ray Tracing)
 override rt_enabled: bool = true;
 override rt_reflections_mode: u32 = 2u; // 0=Off, 1=Solid+Water, 2=Full(+Entities)
-override rt_reflection_samples: i32 = 2;
 override rt_reflection_distance: i32 = 128;
 override rt_shadows_mode: u32 = 2u;     // 0=Off, 1=Contact+Colored, 2=FullSunMoon
 override rt_shadow_softness: f32 = 1.0;
@@ -197,10 +193,6 @@ fn opt_shadow_color() -> bool {
 
 fn opt_shadow_vps() -> bool {
     return resolve_profile_bool(shadow_vps_opt, profile >= PROFILE_MEDIUM);
-}
-
-fn opt_shadow_ssrt() -> bool {
-    return resolve_profile_bool(shadow_ssrt_opt, profile >= PROFILE_HIGH);
 }
 
 fn opt_environment_reflections() -> bool {
@@ -255,5 +247,5 @@ fn opt_rt_block_lights() -> bool {
 }
 
 fn opt_rt_refraction() -> bool {
-    return rt_enabled && rt_refraction && refraction_mode != REFRACTION_OFF;
+    return rt_enabled && rt_refraction && water_refraction;
 }

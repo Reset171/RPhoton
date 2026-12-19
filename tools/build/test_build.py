@@ -148,7 +148,8 @@ class TestManifestLocalization(unittest.TestCase):
         parsed = tomllib.loads(out)
         self.assertEqual(parsed["name"], "RPhoton (RU)")
         self.assertEqual(parsed["description"], ru["desc.pack"])
-        self.assertEqual(len(parsed["options"]), 123)
+        self.assertEqual(len(parsed["options"]), len(orig["options"]))
+        self.assertEqual(len(parsed["options"]), 120)
         self.assertEqual(len(parsed["pages"]), 15)
         for opt_o, opt in zip(orig["options"], parsed["options"]):
             oid = opt["id"]

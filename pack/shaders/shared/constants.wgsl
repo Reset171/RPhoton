@@ -84,6 +84,7 @@ const MAT_LIGHT_COPPER_TORCH: u32 = 60u;
 const MAT_LIGHT_COPPER_BULB: u32 = 61u;
 const MAT_LIGHT_NETHER_PORTAL: u32 = 62u;
 const MAT_LIGHT_END_PORTAL: u32 = 63u;
+const MAT_LIGHT_REDSTONE_ORE: u32 = 65u;
 
 const MAT_TRANSPARENT: u32 = 80u;
 const MAT_TINT_GLASS_MIN: u32 = 81u;
@@ -116,7 +117,7 @@ const EMAT_PARTIAL_EMISSIVE: u32 = 36u;
 const EMAT_REDSTONE: u32 = 38u;
 const EMAT_SCULK: u32 = 46u;
 const EMAT_END_CRYSTAL: u32 = 47u;
-const EMAT_SLIME: u32 = 64u;
+const EMAT_SLIME: u32 = 86u;
 const EMAT_BOAT: u32 = 101u;
 
 // Profile indices
@@ -129,11 +130,6 @@ const PROFILE_ULTRA: u32 = 3u;
 const AO_MODE_NONE: u32 = 0u;
 const AO_MODE_SSAO: u32 = 1u;
 const AO_MODE_GTAO: u32 = 2u;
-
-// Refraction modes
-const REFRACTION_OFF: u32 = 0u;
-const REFRACTION_ALL: u32 = 1u;
-const REFRACTION_WATER_ONLY: u32 = 2u;
 
 // Water texture modes
 const WATER_TEX_OFF: u32 = 0u;

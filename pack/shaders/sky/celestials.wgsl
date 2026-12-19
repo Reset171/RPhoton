@@ -219,12 +219,18 @@ fn draw_stars(ray_dir: vec3<f32>, galaxy_lum: f32, sun_dir_y: f32, time_sec: f32
 }
 
 fn sample_galaxy_tex(uv: vec2<f32>) -> vec3<f32> {
+    // Use galaxy_bot_sampler (linear + repeat) for seamless u = 0/1 longitude wrapping
+    // while clamping v strictly inside each hemisphere's texel centers to avoid pole bleeding.
     let u = fract(uv.x);
     let v = clamp01(uv.y);
+    let h = f32(textureDimensions(galaxy_top, 0).y);
+    let half_px = 0.5 / max(h, 1.0);
     if (v < 0.5) {
-        return textureSampleLevel(galaxy_top, galaxy_top_sampler, vec2<f32>(u, v * 2.0), 0.0).rgb;
+        let vt = clamp(v * 2.0, half_px, 1.0 - half_px);
+        return textureSampleLevel(galaxy_top, galaxy_bot_sampler, vec2<f32>(u, vt), 0.0).rgb;
     }
-    return textureSampleLevel(galaxy_bot, galaxy_bot_sampler, vec2<f32>(u, (v - 0.5) * 2.0), 0.0).rgb;
+    let vb = clamp((v - 0.5) * 2.0, half_px, 1.0 - half_px);
+    return textureSampleLevel(galaxy_bot, galaxy_bot_sampler, vec2<f32>(u, vb), 0.0).rgb;
 }
 
 // Returns vec4(galaxy_rgb_working, galaxy_luminance)

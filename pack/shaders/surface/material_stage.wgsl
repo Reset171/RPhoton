@@ -385,7 +385,7 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
         var refr_back_world = back_world_pos;
         var refr_back_is_sky = back_is_sky;
 
-        if (refraction_mode != REFRACTION_OFF && rt_is_active() && opt_rt_refraction()) {
+        if (water_refraction && rt_is_active() && opt_rt_refraction()) {
             let eta = select(AIR_IOR / WATER_IOR, WATER_IOR / AIR_IOR, frame.eye_in == 1u);
             let refr_dir = refract(world_dir, normal, eta);
             if (dot(refr_dir, refr_dir) > 0.01) {
@@ -432,7 +432,7 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
                     use_rt_refr_col = true;
                 }
             }
-        } else if (refraction_mode != REFRACTION_OFF) {
+        } else if (water_refraction) {
             let cand_uv = input.screen + normal_tangent.xy * rcp(max(view_dist, 1.0))
                 * min(layer_dist, 8.0) * (0.1 * REFRACTION_INTENSITY);
             let cand_t = clamp(vec2<i32>(clamp01_2(cand_uv) * full_dims_f), vec2<i32>(0), max_t);
@@ -486,8 +486,14 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
     }
 
     // Stained glass, ice, slime, honey, Nether portal: algebraically exact hardware SrcAlpha blend
+    // Clamp to finite fp16 ceiling so bright specular glints at border_fog -> 0 never produce Inf.
     let out_a = clamp(tr_col.a * bf, 0.01, 1.0);
-    let out_lin709 = max0_3(working_to_rec709(tr_col.rgb * bf)) * rcp(out_a);
+    let raw_lin709 = max0_3(working_to_rec709(tr_col.rgb * bf)) * rcp(out_a);
+    let out_lin709 = select(
+        vec3<f32>(0.0),
+        min(raw_lin709, vec3<f32>(60000.0)),
+        raw_lin709 >= vec3<f32>(0.0)
+    );
     return Surface(vec4<f32>(out_lin709, out_a));
 }
 
@@ -520,9 +526,10 @@ fn material(input: MaterialInput) -> Surface {
         albedo_srgb *= lift(vao, vao_lift) * vao_str + (1.0 - vao_str);
     }
 
+    let eff_mat_id = resolve_sprite_material_id(input.material, flat_normal, input.emission);
     var mat = material_from(
         albedo_srgb,
-        input.material,
+        eff_mat_id,
         world_pos,
         flat_normal,
         frame.camera_position,
@@ -530,6 +537,7 @@ fn material(input: MaterialInput) -> Surface {
         hardcoded_emission,
         hardcoded_sss
     );
+    mat.emission = gate_shared_emitter_emission(eff_mat_id, input.emission, mat.emission);
 
     var normal = flat_normal;
     var light_levels = clamp01_2(input.light);

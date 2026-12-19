@@ -169,7 +169,7 @@ fn rt_eval_hit_radiance(
         hit_light.y,
         hit_ao,
         time_noon,
-        frame.darkness,
+        frame.darkness_factor,
         frame.time
     );
     var block_l = (bl_falloff * dir_lighting) * (BLOCKLIGHT_SCALE * bl_color);
@@ -184,7 +184,7 @@ fn rt_eval_hit_radiance(
     // Overworld cave floor + night vision
     if (frame.dimension == 0) {
         lighting += 0.15 * CAVE_LIGHTING_I * dir_lighting * hit_ao * (1.0 - hit_light.y * hit_light.y)
-                  * (1.0 - 0.7 * frame.darkness);
+                  * (1.0 - 0.7 * frame.darkness_factor);
         lighting += frame.night_vision * 1.5 * dir_lighting * hit_ao;
     }
 

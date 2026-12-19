@@ -107,6 +107,7 @@ file = "shaders/fog/weather_stage.wgsl"
 [shadow]
 resolution = 2048
 distance = 128.0
+solid_materials = [97]
 option = "shadows"
 resolution_option = "shadow_resolution"
 distance_option = "shadow_distance"
@@ -146,7 +147,7 @@ wrap = "clamp"
 id = "galaxy_bot"
 file = "textures/galaxy_bot.png"
 filter = "linear"
-wrap = "clamp"
+wrap = "repeat"
 
 [[textures]]
 id = "worley_3d"
@@ -726,12 +727,20 @@ id = 18
 blocks = ["iron_bars", "iron_door", "iron_trapdoor", "heavy_weighted_pressure_plate", "light_weighted_pressure_plate", "#anvil"]
 
 [[materials]]
-id = 19
-blocks = ["warped_stem", "warped_hyphae"]
+id = 20
+sprites = ["block/warped_stem_top"]
 
 [[materials]]
-id = 23
-blocks = ["crimson_stem", "crimson_hyphae"]
+id = 22
+sprites = ["block/warped_stem"]
+
+[[materials]]
+id = 24
+sprites = ["block/crimson_stem_top"]
+
+[[materials]]
+id = 26
+sprites = ["block/crimson_stem"]
 
 [[materials]]
 id = 27
@@ -776,7 +785,7 @@ blocks = ["cave_vines_plant:berries=true", "cave_vines:berries=true"]
 
 [[materials]]
 id = 38
-blocks = ["redstone_torch:lit=true", "redstone_wall_torch:lit=true", "powered_rail:powered=true", "activator_rail:powered=true", "detector_rail:powered=true", "repeater:powered=true", "comparator:powered=true", "observer:powered=true", "redstone_ore:lit=true", "deepslate_redstone_ore:lit=true"]
+blocks = ["redstone_torch:lit=true", "redstone_wall_torch:lit=true", "powered_rail:powered=true", "activator_rail:powered=true", "detector_rail:powered=true", "repeater:powered=true", "comparator:powered=true", "observer:powered=true"]
 
 [[materials]]
 id = 39
@@ -851,6 +860,10 @@ id = 56
 blocks = ["calibrated_sculk_sensor"]
 
 [[materials]]
+id = 57
+sprites = ["block/sculk_sensor_tendril_active"]
+
+[[materials]]
 id = 58
 blocks = ["redstone_block", "redstone_wire"]
 
@@ -873,6 +886,10 @@ blocks = ["nether_portal"]
 [[materials]]
 id = 63
 blocks = ["end_portal", "end_gateway"]
+
+[[materials]]
+id = 65
+sprites = ["block/redstone_ore", "block/deepslate_redstone_ore"]
 
 [[materials]]
 id = 80
@@ -942,6 +959,10 @@ blocks = ["gray_stained_glass", "gray_stained_glass_pane"]
 [[materials]]
 id = 96
 blocks = ["light_gray_stained_glass", "light_gray_stained_glass_pane"]
+
+[[materials]]
+id = 97
+blocks = ["tinted_glass"]
 
 # ------------------------------------------------------------------
 #   Colored Block Lights (1:1 Photon LPV light_colors.glsl, gamma)
@@ -1113,7 +1134,7 @@ id = 47
 entities = ["end_crystal"]
 
 [[entity_materials]]
-id = 64
+id = 86
 entities = ["slime"]
 
 [[entity_materials]]
@@ -1141,12 +1162,6 @@ default = true
 [[options]]
 id = "waving_leaves"
 name = "Waving Leaves"
-type = "bool"
-default = true
-
-[[options]]
-id = "slanted_rain"
-name = "Slanted Rain"
 type = "bool"
 default = true
 
@@ -1243,13 +1258,6 @@ default = "Profile"
 [[options]]
 id = "shadow_vps_opt"
 name = "Variable Penumbra Shadows"
-type = "choice"
-values = ["Profile", "Off", "On"]
-default = "Profile"
-
-[[options]]
-id = "shadow_ssrt_opt"
-name = "Screen-Space Contact Shadows"
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1689,11 +1697,10 @@ type = "bool"
 default = true
 
 [[options]]
-id = "refraction_mode"
-name = "Refraction"
-type = "choice"
-values = ["Off", "All", "Water Only"]
-default = "All"
+id = "water_refraction"
+name = "Water Refraction"
+type = "bool"
+default = true
 
 # Water
 [[options]]
@@ -1936,15 +1943,6 @@ values = ["Off", "Solid + Water", "Full (+Entities)"]
 default = "Full (+Entities)"
 
 [[options]]
-id = "rt_reflection_samples"
-name = "RT Reflection Samples"
-description = "Ray count per pixel for rough LabPBR RT reflections"
-type = "int"
-default = 2
-min = 1
-max = 8
-
-[[options]]
 id = "rt_reflection_distance"
 name = "RT Reflection Distance"
 description = "Maximum ray tracing distance in blocks for reflections"
@@ -2009,7 +2007,7 @@ default = "On"
 [[options]]
 id = "rt_refraction"
 name = "RT Refraction"
-description = "Physically accurate Snell ray-traced refraction through water and glass"
+description = "Physically accurate Snell ray-traced refraction through water"
 type = "bool"
 default = true
 
@@ -2035,12 +2033,11 @@ name = "World"
 columns = 2
 items = [
   "waving_plants", "waving_leaves",
-  "slanted_rain", "rain_opacity",
-  "sea_level",
+  "rain_opacity", "sea_level",
   "moon_phase_brightness_on", "desert_sandstorm_on",
   "end_glow", "",
   "random_weather_variation", "biome_weather_variation",
-  ]
+]
 
 [[pages]]
 id = "lighting"
@@ -2065,7 +2062,7 @@ items = [
   "shadow_resolution", "shadow_distance",
   "sun_path_rotation", "shadow_penumbra_scale",
   "shadow_color_opt", "shadow_vps_opt",
-  "shadow_ssrt_opt", ]
+]
 
 [[pages]]
 id = "ao"
@@ -2122,7 +2119,7 @@ items = [
   "hardcoded_emission", "hardcoded_sss",
   "rain_puddles", "reflections",
   "environment_reflections_opt", "sky_reflections",
-  "ssr_roughness_support", "refraction_mode",
+  "ssr_roughness_support", "water_refraction",
   ]
 
 [[pages]]
@@ -2186,8 +2183,8 @@ description = "Custom author settings & Horizon Hardware Ray Tracing controls"
 columns = 2
 items = [
   "rt_enabled", "rt_block_lights",
-  "rt_reflections_mode", "rt_refraction",
-  "rt_reflection_samples", "rt_reflection_distance",
+  "rt_reflections_mode", "rt_reflection_distance",
+  "rt_refraction", "",
   "rt_shadows_mode", "rt_shadow_softness",
   "rt_gi_mode", "rt_gi_samples",
   "rt_gi_intensity", "",
