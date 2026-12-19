@@ -1,7 +1,7 @@
 // RPhoton before_world pass 2:
-// Renders 191x108 omnidirectional sky_map (rgba16float) WITH volumetric & planar clouds,
+// Renders 383x216 omnidirectional sky_map (rgba16float) WITH volumetric & planar clouds,
 // aurora, and crepuscular rays for reflections and SH lighting.
-// Stores direct light_color at texel (191, 0) and ambient_color/sky_color at texel (191, 1).
+// Stores direct light_color at texel (383, 0) and ambient_color/sky_color at texel (383, 1).
 // Ported 1:1 from Photon Shaders program/d0_sky_map.{vsh,fsh}.
 
 fn compute(input: ComputeInput) {
@@ -13,7 +13,7 @@ fn compute(input: ComputeInput) {
     let y = input.cell.y;
     let texel = vec2<i32>(i32(x), i32(y));
 
-    if (x == 191u) {
+    if (x == u32(SKY_MAP_DATA_X)) {
         if (y == 0u) {
             let direct_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
             textureStore(sky_map, texel, vec4<f32>(max0_3(direct_col), 1.0));
@@ -32,8 +32,8 @@ fn compute(input: ComputeInput) {
         return;
     }
 
-    let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(192.0, 108.0);
-    let ray_dir = unproject_sky(uv);
+    let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(SKY_MAP_TEX_W, SKY_MAP_TEX_H);
+    let ray_dir = sky_map_dir_from_uv(uv);
 
     var col = vec3<f32>(0.0);
     if (frame.dimension == -1) {

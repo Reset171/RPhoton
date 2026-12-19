@@ -40,7 +40,7 @@ fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, uv_in: vec2<f32>) -> v
 
 fn post(input: PostInput) -> vec4<f32> {
     if (debug_view == DEBUG_SKY_MAP) {
-        let sm_uv = vec2<f32>(input.uv.x * (191.0 / 192.0), input.uv.y);
+        let sm_uv = vec2<f32>(input.uv.x * (383.0 / 384.0), input.uv.y);
         let sm = textureSampleLevel(sky_map, linear_sampler, sm_uv, 0.0).rgb;
         return vec4<f32>(max0_3(working_to_rec709(sm)), 1.0);
     }
@@ -86,7 +86,7 @@ fn post(input: PostInput) -> vec4<f32> {
     var ambient_col = nether_amb;
     if (frame.dimension == 0) {
         ambient_col = select(
-            textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+            textureLoad(sky_map, vec2<i32>(SKY_MAP_DATA_X, 1), 0).rgb,
             sky_sh_buf[9].rgb,
             sh_skylight
         );

@@ -338,7 +338,7 @@ fn raymarch_opaque_depth_revz(
 }
 
 fn get_translucent_sky_reflection(ray_dir: vec3<f32>, skylight: f32) -> vec3<f32> {
-    let uv = project_sky(ray_dir) * vec2<f32>(191.0 / 192.0, 1.0);
+    let uv = sky_map_uv_from_dir(ray_dir);
     if (frame.dimension == 0) {
         let sky_falloff = pow12(linear_step(0.0, 0.75, skylight));
         return max0_3(bicubic_filter_tex(sky_map, galaxy_top_sampler, uv).rgb) * sky_falloff;
@@ -401,7 +401,18 @@ fn get_translucent_reflections(
         let layers = rt_layer_mask(rt_refl_mode == RT_REFL_FULL, !is_water);
         let hit = trace_layers(origin, ray_dir, reach, layers);
         if (hit.distance >= 0.0) {
-            var rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+            var rt_col: vec3<f32>;
+            if (hit.translucent && !hit.entity && hit.fluid == 1u) {
+                let w_n = rt_water_wave_normal(hit.position, hit.normal);
+                let w_sky = select(
+                    vec3<f32>(0.0),
+                    get_translucent_sky_reflection(reflect(ray_dir, w_n), hit.light.y),
+                    sky_reflections
+                );
+                rt_col = rt_eval_water_hit(hit, scene_pos, ray_dir, w_n, w_sky);
+            } else {
+                rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+            }
             if (!hit.entity && !hit.translucent) {
                 var h_uv = vec2<f32>(0.0);
                 var hlin_z = 0.0;

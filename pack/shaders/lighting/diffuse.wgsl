@@ -216,7 +216,7 @@ fn get_sky_lighting(
         skylight = max0_3(sh_evaluate_irradiance(sh, bent_normal, ao));
         skylight = mix(skylight_up, skylight, sqr(light_levels.y));
     } else {
-        let amb = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
+        let amb = textureLoad(sky_map, vec2<i32>(SKY_MAP_DATA_X, 1), 0).rgb;
         skylight = amb * ao * select(1.0, skylight_i, is_overworld);
         skylight_up = skylight;
     }
@@ -379,7 +379,7 @@ fn apply_surface_border_and_common_fog(
                 frame.moon_phase
             );
             let h_dir = normalize(vec3<f32>(world_dir.x, min(world_dir.y, -0.1), world_dir.z));
-            let h_uv = project_sky(h_dir) * vec2<f32>(191.0 / 192.0, 1.0);
+            let h_uv = sky_map_uv_from_dir(h_dir);
             let h_col = textureSampleLevel(sky_map, galaxy_top_sampler, h_uv, 0.0).rgb;
 
             var h_fac = linear_step(0.1, 1.0, exp(-75.0 * sqr(frame.sun_direction.y + 0.0496)));
@@ -388,7 +388,7 @@ fn apply_surface_border_and_common_fog(
 
             bf_col = mix(atmo, h_col, sqr(h_fac)) * (1.0 - biome_cave);
         } else {
-            let s_uv = project_sky(world_dir) * vec2<f32>(191.0 / 192.0, 1.0);
+            let s_uv = sky_map_uv_from_dir(world_dir);
             bf_col = textureSampleLevel(sky_map, galaxy_top_sampler, s_uv, 0.0).rgb;
         }
         let bf = border_fog_factor(scene_pos, world_dir, frame.render_distance, frame.dimension == -1);

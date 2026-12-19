@@ -68,7 +68,7 @@ fn rt_eval_hit_sky_ambient(normal: vec3<f32>, skylight: f32, dir_lighting: f32) 
         let eval_col = max0_3(sh_evaluate_irradiance(sh, normal, 1.0));
         amb = mix(up_col, eval_col, sqr(skylight));
     } else {
-        let raw_amb = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
+        let raw_amb = textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb;
         amb = raw_amb * select(1.0, skylight_i, is_overworld);
     }
     if (frame.dimension == -1) {
@@ -229,7 +229,7 @@ fn rt_apply_reflection_fog(
     );
     let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
     let ambient_col = select(
-        textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+        textureLoad(sky_map, vec2<i32>(383, 1), 0).rgb,
         sky_sh_buf[9].rgb,
         sh_skylight
     );
@@ -255,6 +255,77 @@ fn rt_apply_reflection_fog(
     return refl_working * af.transmittance + af.scattering;
 }
 
+// Lightweight animated wave normal for off-screen RT water hits (matches Photon water motion).
+fn rt_water_wave_normal(scene_pos: vec3<f32>, flat_normal: vec3<f32>) -> vec3<f32> {
+    if (!water_waves || abs(flat_normal.y) <= 0.5) {
+        return flat_normal;
+    }
+    let wp = scene_pos.xz + frame.camera_position.xz;
+    let t = frame.time * 1.4;
+    let amp = 0.055 * clamp(water_wave_strength, 0.0, 2.0);
+    let gx = cos(dot(wp, vec2<f32>(1.35, 0.52)) + t) * 1.35
+           + cos(dot(wp, vec2<f32>(-0.85, 1.92)) - t * 1.25) * -0.85
+           + cos(dot(wp, vec2<f32>(2.40, -1.10)) + t * 1.80) * 1.15;
+    let gz = cos(dot(wp, vec2<f32>(1.35, 0.52)) + t) * 0.52
+           + cos(dot(wp, vec2<f32>(-0.85, 1.92)) - t * 1.25) * 1.92
+           + cos(dot(wp, vec2<f32>(2.40, -1.10)) + t * 1.80) * -0.55;
+    let up_sign = select(-1.0, 1.0, flat_normal.y >= 0.0);
+    return normalize_safe3(vec3<f32>(-gx * amp, up_sign, -gz * amp));
+}
+
+// Physically shaded off-screen water hit (Beer-Lambert absorption, upward sky reflection & sun glint).
+fn rt_eval_water_hit(
+    hit: RayHit,
+    origin_scene: vec3<f32>,
+    ray_dir: vec3<f32>,
+    w_normal: vec3<f32>,
+    w_sky_refl: vec3<f32>
+) -> vec3<f32> {
+    let sky_vis = clamp01(hit.light.y);
+    let biome_tint = rec709_to_working(max0_3(hit.albedo.rgb * hit.tint.rgb));
+    let deep_body = exp(-water_base_absorption_coeff() * 3.5) * 0.42;
+    let body_col = mix(deep_body, deep_body * max(biome_tint * 2.2, vec3<f32>(0.25)), 0.35);
+
+    let amb = rt_eval_hit_sky_ambient(w_normal, sky_vis, 1.0);
+    var water_lit = body_col * amb * 0.55;
+
+    var spec_col = vec3<f32>(0.0);
+    if (frame.dimension != -1) {
+        let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;
+        var vis = 0.0;
+        if (sky_vis > 0.05) {
+            vis = rt_eval_shadow_map_vis(hit.position, hit.normal, sky_vis);
+        }
+        let NoL = max0(dot(w_normal, frame.light_direction));
+        let NoV = clamp01(dot(w_normal, -ray_dir));
+        let LoV = dot(frame.light_direction, -ray_dir);
+        let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
+        let LoH = LoV * half_norm + half_norm;
+        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
+        let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
+        water_lit += body_col * light_col * (vis * pow4(sky_vis) * (0.18 + 0.25 * NoL));
+        spec_col = eval_specular_highlight_raw(
+            vec3<f32>(0.0),
+            vec3<f32>(0.02),
+            vec3<f32>(0.0),
+            0.015,
+            false,
+            false,
+            NoL,
+            NoV,
+            LoV,
+            LoH,
+            light_rad,
+            skip_new_moon
+        ) * light_col * vis;
+    }
+
+    let fres = fresnel_dielectric(clamp01(dot(-ray_dir, w_normal)), 0.02).x;
+    let w_col = mix(water_lit, w_sky_refl, fres) + spec_col;
+    return rt_apply_reflection_fog(w_col, origin_scene, hit.position, ray_dir);
+}
+
 // Compute physically shaded reflection/refraction radiance for a RayHit in Rec.2020 working space.
 fn rt_eval_traced_hit(
     hit: RayHit,
@@ -264,11 +335,8 @@ fn rt_eval_traced_hit(
 ) -> vec3<f32> {
     if (hit.translucent && !hit.entity) {
         if (hit.fluid == 1u) {
-            let w_alb = rec709_to_working(max0_3(hit.albedo.rgb * hit.tint.rgb));
-            let amb = rt_eval_hit_sky_ambient(hit.normal, clamp01(hit.light.y), 1.0);
-            let fres = fresnel_dielectric(clamp01(dot(-ray_dir, hit.normal)), 0.02).x;
-            let w_col = mix(w_alb * amb * 0.35, sky_refl, fres);
-            return rt_apply_reflection_fog(w_col, origin_scene, hit.position, ray_dir);
+            let w_normal = rt_water_wave_normal(hit.position, hit.normal);
+            return rt_eval_water_hit(hit, origin_scene, ray_dir, w_normal, sky_refl);
         }
         var glass_vis = 0.0;
         if (frame.dimension != -1 && dot(hit.normal, frame.light_direction) > 0.0 && hit.light.y > 0.05) {

@@ -57,7 +57,7 @@ fn sky(input: SkyInput) -> vec4<f32> {
             );
         } else {
             // Frame 0 / disocclusion fallback: sample this frame's sky_map (which already contains clouds)
-            let sm_uv = project_sky(ray_dir) * vec2<f32>(191.0 / 192.0, 1.0);
+            let sm_uv = sky_map_uv_from_dir(ray_dir);
             var sky_col = textureSampleLevel(sky_map, galaxy_top_sampler, sm_uv, 0.0).rgb;
             let biome_cave = frame_state_buf[FS_BIOME_W1].z;
             let underground_fade = biome_cave * smoothstep(-0.1, 0.1, 0.4 - ray_dir.y);

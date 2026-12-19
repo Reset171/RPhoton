@@ -86,7 +86,7 @@ fn raymarch_depth_buffer_revz(
 }
 
 fn get_sky_reflection(ray_dir: vec3<f32>, skylight: f32) -> vec3<f32> {
-    let uv = project_sky(ray_dir) * vec2<f32>(191.0 / 192.0, 1.0);
+    let uv = sky_map_uv_from_dir(ray_dir);
     if (frame.dimension == 0) {
         let sky_falloff = pow12(linear_step(0.0, 0.75, skylight));
         return max0_3(bicubic_filter_tex(sky_map, linear_sampler, uv).rgb) * sky_falloff;
@@ -134,7 +134,18 @@ fn trace_specular_ray(
             return sky_refl;
         }
 
-        var rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+        var rt_col: vec3<f32>;
+        if (hit.translucent && !hit.entity && hit.fluid == 1u) {
+            let w_n = rt_water_wave_normal(hit.position, hit.normal);
+            let w_sky = select(
+                vec3<f32>(0.0),
+                get_sky_reflection(reflect(ray_dir, w_n), hit.light.y),
+                sky_reflections
+            );
+            rt_col = rt_eval_water_hit(hit, scene_pos, ray_dir, w_n, w_sky);
+        } else {
+            rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
+        }
         if (mip_level > 0.5) {
             let l_rt = dot(rt_col, LUMINANCE_REC2020);
             if (l_rt > 1.0) {
@@ -145,8 +156,8 @@ fn trace_specular_ray(
             rt_col *= mix(1.0, 0.62, linear_step(0.5, 4.5, mip_level));
         }
 
-        // Hybrid screen reuse when the RT hit lies visibly on screen (preserves mip-5 prefilter & VL/entities)
-        if (!hit.entity && !hit.translucent) {
+        // Hybrid screen reuse for opaque hits and on-screen water (preserves Photon waves, refraction & sun glint)
+        if (!hit.entity && (!hit.translucent || hit.fluid == 1u)) {
             var h_uv = vec2<f32>(0.0);
             var hlin_z = 0.0;
             if (rt_project_screen_pos(hit.position, &h_uv, &hlin_z)) {

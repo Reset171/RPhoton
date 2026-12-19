@@ -138,7 +138,7 @@ fn shade_translucent_material(input: MaterialInput) -> Surface {
     var ambient_col = frame_state_buf[FS_LIGHT_AMBIENT].rgb;
     if (frame.dimension == 0) {
         ambient_col = select(
-            textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb,
+            textureLoad(sky_map, vec2<i32>(SKY_MAP_DATA_X, 1), 0).rgb,
             sky_sh_buf[9].rgb,
             sh_skylight
         );

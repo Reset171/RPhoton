@@ -1,5 +1,5 @@
 // RPhoton before_world pass 3:
-// Reduces the 191x108 omnidirectional sky_map (with clouds & aurora) into
+// Reduces the 383x216 omnidirectional sky_map (with clouds & aurora) into
 // 9 order-2 Spherical Harmonics coefficients (sky_sh_buf[0..8]) + zenith irradiance
 // (sky_sh_buf[9]) with temporal smoothing (alpha = 0.05).
 // Ported 1:1 from Photon Shaders program/d4a_generate_sky_sh.csh.
@@ -20,8 +20,7 @@ fn compute(input: ComputeInput) {
     if (in_valid) {
         let dither = r2(i32(tid) + i32(SKY_SH_SAMPLES) * i32(frame.frame_index % 16u));
         ray_dir = uniform_hemisphere_sample(vec3<f32>(0.0, 1.0, 0.0), dither);
-        let sky_uv = project_sky(ray_dir);
-        let sampled_uv = sky_uv * vec2<f32>(191.0 / 192.0, 1.0);
+        let sampled_uv = sky_map_uv_from_dir(ray_dir);
         sky_col = textureSampleLevel(sky_map, linear_sampler, sampled_uv, 0.0).rgb * skylight_boost;
     }
 
