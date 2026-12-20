@@ -107,15 +107,18 @@ fn entity(input: EntityInput) -> Surface {
 
     let light_levels = clamp01_2(input.light);
 
+    let is_particle = input.kind == 4u;
+
     var ao = 1.0;
     var ambient_sss = 0.0;
     var bent_normal = normal;
     var indirect_gi = vec3<f32>(0.0);
-    if (!input.translucent) {
+    if (!input.translucent && !is_particle) {
         sample_entity_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal, &indirect_gi);
     }
 
-    let NoL = dot(normal, frame.light_direction);
+    // Photon renders particles with #define NO_NORMAL (NoL = 1.0) so billboards never turn black facing away from sun.
+    let NoL = select(dot(normal, frame.light_direction), 1.0, is_particle);
     let NoV = clamp01(dot(normal, -world_dir));
     let LoV = dot(frame.light_direction, -world_dir);
     let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
@@ -168,7 +171,7 @@ fn entity(input: EntityInput) -> Surface {
     );
     color += indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
-    if (frame.dimension != -1) {
+    if (frame.dimension != -1 && !is_particle) {
         let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
@@ -192,10 +195,12 @@ fn entity(input: EntityInput) -> Surface {
 
     color = apply_surface_border_and_common_fog(color, scene_pos, world_dir);
 
-    let smoothness = clamp01(1.0 - sqrt(clamp01(mat.roughness)));
-    let packed_f0 = select(mat.f0, mat.f0 * mat.albedo, mat.is_hardcoded_metal);
-    let surf_data = pack_surface_data(light_levels, mat.ssr_multiplier, mat.is_metal, packed_f0);
-    set_surface(normal, smoothness, surf_data);
+    if (!is_particle) {
+        let smoothness = clamp01(1.0 - sqrt(clamp01(mat.roughness)));
+        let packed_f0 = select(mat.f0, mat.f0 * mat.albedo, mat.is_hardcoded_metal);
+        let surf_data = pack_surface_data(light_levels, mat.ssr_multiplier, mat.is_metal, packed_f0);
+        set_surface(normal, smoothness, surf_data);
+    }
 
     let out_lin709 = max0_3(working_to_rec709(color));
     return Surface(vec4<f32>(out_lin709, input.albedo.a * input.tint.a));

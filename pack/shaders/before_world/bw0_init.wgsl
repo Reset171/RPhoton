@@ -49,20 +49,27 @@ fn compute(input: ComputeInput) {
             frame.sky_color,
             sea_level
         );
-        // Horizon modulates frame.sky_color with time-of-day, rain/thunder, and lightning flashes.
-        // Only update the pale_garden sky-color check under clear daytime sky; otherwise keep the
-        // previously verified state so regular forests never turn grey at dusk/night or in storms.
-        let clear_day_sky = frame.sun_direction.y > 0.25 && frame.rain < 0.05 && frame.thunder < 0.05;
-        if (!clear_day_sky) {
-            let keep_pale = select(0.0, frame_state_buf[FS_BIOME_W1].w, prev_valid && frame.reset_reasons == 0u);
-            let pale_clim = bs_raw.arid < 0.5 && bs_raw.taiga < 0.5 && bs_raw.snowy < 0.5
-                && bs_raw.jungle < 0.5 && bs_raw.swamp < 0.5
-                && frame.temperature >= 0.65 && frame.temperature <= 0.75
-                && frame.downfall >= 0.75 && frame.downfall <= 0.85;
-            bs_raw.pale_garden = select(0.0, keep_pale, pale_clim);
+        // Override category weights with exact [[biomes]] keys (Iris CAT_* parity).
+        // Unknown/modded biomes (biome_key == 0) fall back to climate rules with pale_garden disabled
+        // so regular forests never turn desaturated at dusk or during storms.
+        let bk = frame.biome_key;
+        if (bk > 0u) {
+            bs_raw.pale_garden = select(0.0, 1.0, bk == 1u);
+            bs_raw.arid = select(0.0, 1.0, bk == 2u || bk == 3u);
+            bs_raw.snowy = select(0.0, 1.0, bk == 4u);
+            bs_raw.taiga = select(0.0, 1.0, bk == 5u);
+            bs_raw.jungle = select(0.0, 1.0, bk == 6u);
+            bs_raw.swamp = select(0.0, 1.0, bk == 7u);
             bs_raw.temperate = clamp01(
                 1.0 - bs_raw.arid - bs_raw.snowy - bs_raw.taiga
                     - bs_raw.jungle - bs_raw.swamp - bs_raw.pale_garden
+            );
+            bs_raw.desert_sandstorm = select(0.0, frame.rain, bk == 2u);
+        } else {
+            bs_raw.pale_garden = 0.0;
+            bs_raw.temperate = clamp01(
+                1.0 - bs_raw.arid - bs_raw.snowy - bs_raw.taiga
+                    - bs_raw.jungle - bs_raw.swamp
             );
         }
         // Smooth biome weights matching Photon shaders.properties smooth(..., 30, 30) / (5, 2) / (10, 10)
@@ -148,16 +155,16 @@ fn compute(input: ComputeInput) {
         let cp = compute_clouds_parameters(w, frame.sun_direction.y, ts.day_factor, frame.rain, frame.day_count);
         let fp = compute_overworld_fog_parameters(w, bs, ts, frame.sun_direction.y, frame.rain, desert_sandstorm_on);
 
-        // Lightning flash detection (1:1 with Photon shaders.properties:552-554):
-        // Recover sRGB from Horizon's linear frame.sky_color so threshold 0.3 matches vanilla sky flash.
+        // Lightning flash detection: prefer Horizon's exact active-bolt field (frame.lightning.w),
+        // keeping the Photon sRGB sky-flash check as fallback for distant storm flashes.
         let sky_srgb_lf = pow(clamp01_3(frame.sky_color), vec3<f32>(1.0 / 2.2));
+        let sky_flash = frame.thunder > 0.01
+            && abs(sky_srgb_lf.r - sky_srgb_lf.g) <= 0.01
+            && sky_srgb_lf.r > 0.3;
         let lf_base = select(
             0.0,
             1.0,
-            lightning_flash_on && frame.dimension == 0
-                && frame.thunder > 0.01
-                && abs(sky_srgb_lf.r - sky_srgb_lf.g) <= 0.01
-                && sky_srgb_lf.r > 0.3
+            lightning_flash_on && frame.dimension == 0 && (frame.lightning.w > 0.5 || sky_flash)
         );
         var lightning_flash = lf_base;
         if (can_smooth) {

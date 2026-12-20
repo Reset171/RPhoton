@@ -1,6 +1,6 @@
-// RPhoton option overrides (120 WGSL override constants bound from horizon-shaders.toml,
-// comfortably under Shader API 0.2's 128-option ceiling) + exact Photon default constants
-// and profile-aware resolution helpers.
+// RPhoton option overrides (121 WGSL override constants + 1 manifest-only shadow.entities_option
+// = 122 options bound from horizon-shaders.toml, under Shader API 0.2's 128-option ceiling)
+// + exact Photon default constants and profile-aware resolution helpers.
 
 // Profile (0=Low, 1=Medium, 2=High, 3=Ultra)
 override profile: u32 = 2u;
@@ -178,6 +178,7 @@ override rt_gi_samples: i32 = 2;
 override rt_gi_intensity: f32 = 1.0;
 override rt_block_lights: u32 = 2u;     // 0=Profile, 1=Off, 2=On
 override rt_refraction: bool = true;
+override custom_dynamic_lights: bool = false;
 
 // --- Profile-aware effective option getters (1:1 with Photon shaders.properties profiles) ---
 

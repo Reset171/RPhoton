@@ -72,6 +72,45 @@ fn ray_step(c: RayCandidate, state: ptr<function, RayState>) -> u32 {
 
 // --- Full Stage Lighting (Blocklight, SH Skylight, Diffuse, Border/Common Fog) ---
 
+// Optional Custom tab dynamic lights using Horizon's frame.dynamic_lights (up to 16 nearest
+// held/dropped glowing items and burning entities). Disabled by default for 1:1 Photon parity.
+fn eval_dynamic_lights(
+    scene_pos: vec3<f32>,
+    flat_normal: vec3<f32>,
+    bl_color: vec3<f32>,
+    ao: f32,
+    directional_lighting: f32
+) -> vec3<f32> {
+    if (!custom_dynamic_lights || frame.dynamic_light_count == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let count = min(frame.dynamic_light_count, 16u);
+    var accum = 0.0;
+    for (var i: u32 = 0u; i < count; i = i + 1u) {
+        let dl = frame.dynamic_lights[i];
+        let level = dl.w;
+        if (level <= 0.0) {
+            continue;
+        }
+        let to_l = dl.xyz - scene_pos;
+        let dist_sq = dot(to_l, to_l);
+        if (dist_sq >= level * level) {
+            continue;
+        }
+        let inv_dist = inverseSqrt(max(dist_sq, EPS));
+        let dist = dist_sq * inv_dist;
+        let facing = clamp01(dot(flat_normal, to_l * inv_dist) * 0.5 + 0.5);
+        let ndl = facing * 0.75 + 0.25;
+        let att = sqr(clamp01(1.0 - dist / level));
+        accum += att * ndl;
+    }
+    if (accum <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
+    return bl_color * (BLOCKLIGHT_SCALE * 0.85 * ao * directional_lighting * dark_mul * accum);
+}
+
 fn get_block_lighting(
     scene_pos: vec3<f32>,
     flat_normal: vec3<f32>,
@@ -93,14 +132,16 @@ fn get_block_lighting(
     let mc_blocklight = (bl_falloff * directional_lighting) * (BLOCKLIGHT_SCALE * bl_color);
 
     if (!opt_colored_lights() && !opt_rt_block_lights()) {
+        var out_bl = mc_blocklight;
         if (handheld_lighting) {
             let dyn_working = rec709_to_working(max0_3(colored_light_in));
             if (max_of3(dyn_working) > EPS) {
                 let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
-                return mc_blocklight + dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting * dark_mul);
+                out_bl += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting * dark_mul);
             }
         }
-        return mc_blocklight;
+        out_bl += eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting);
+        return out_bl;
     }
 
     // Fast exit beyond 64-block LPV/RT light grid radius (dist_fade == 1.0 -> pure mc_blocklight)
@@ -184,9 +225,10 @@ fn get_block_lighting(
 
     let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;
+    lpv_blocklight += eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting);
 
     let dist_fade = linear_step(0.75, 1.0, scene_max * (1.0 / 64.0));
-    return mix(lpv_blocklight, mc_blocklight, dist_fade);
+    return mix(lpv_blocklight, mc_blocklight + eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting), dist_fade);
 }
 
 fn get_sky_lighting(

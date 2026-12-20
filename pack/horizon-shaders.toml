@@ -1,7 +1,7 @@
 schema = 1
 id = "rphoton"
 name = "RPhoton"
-version = "0.1.0-beta"
+version = "0.1.1-beta"
 api = "0.2"
 post_opaque = true
 description = "1:1 native Horizon Shader API 0.2 port of Photon Shaders by SixthSurge."
@@ -111,6 +111,7 @@ solid_materials = [97]
 option = "shadows"
 resolution_option = "shadow_resolution"
 distance_option = "shadow_distance"
+entities_option = "mob_shadows"
 
 [reflection]
 option = "reflections"
@@ -451,6 +452,7 @@ reads = ["frame_state_buf", "scattering_buf", "sky_map", "sky_sh_buf", "cloud_sh
 [[post]]
 name = "Depth of field"
 file = "shaders/post/p5b_dof.wgsl"
+option = "dof_on"
 reads = ["frame_state_buf"]
 
 [[post]]
@@ -569,10 +571,12 @@ reads = ["frame_state_buf", "taa_history", "vl_trans", "bloom_a"]
 [[post]]
 name = "Motion blur"
 file = "shaders/post/p20_motion_blur.wgsl"
+option = "motion_blur_on"
 
 [[post]]
 name = "FXAA v3.11"
 file = "shaders/post/p21_fxaa.wgsl"
+option = "fxaa_on"
 
 [[post]]
 name = "FidelityFX CAS & 8-bit dithering"
@@ -1145,6 +1149,51 @@ entities = ["slime"]
 [[entity_materials]]
 id = 101
 entities = ["*boat", "*raft"]
+
+# -----------------------
+#   Biomes (<= 64)
+# -----------------------
+# Exact Iris CAT_* / BIOME_PALE_GARDEN categories matching Horizon biomes.rs.
+
+[[biomes]]
+key = 1
+biomes = ["pale_garden"]
+
+[[biomes]]
+key = 2
+biomes = ["desert", "badlands", "eroded_badlands", "wooded_badlands"]
+
+[[biomes]]
+key = 3
+biomes = ["savanna", "savanna_plateau", "windswept_savanna"]
+
+[[biomes]]
+key = 4
+biomes = ["snowy_plains"]
+
+[[biomes]]
+key = 5
+biomes = ["taiga", "snowy_taiga", "old_growth_pine_taiga", "old_growth_spruce_taiga"]
+
+[[biomes]]
+key = 6
+biomes = ["jungle", "sparse_jungle", "bamboo_jungle"]
+
+[[biomes]]
+key = 7
+biomes = ["swamp", "mangrove_swamp"]
+
+[[biomes]]
+key = 8
+biomes = [
+  "plains", "sunflower_plains", "forest", "flower_forest",
+  "birch_forest", "dappled_forest", "dark_forest", "old_growth_birch_forest",
+  "meadow", "cherry_grove", "grove", "snowy_slopes",
+  "frozen_peaks", "jagged_peaks", "stony_peaks", "windswept_*",
+  "river", "frozen_river", "beach", "snowy_beach", "stony_shore",
+  "*ocean", "mushroom_fields", "ice_spikes",
+  "dripstone_caves", "lush_caves", "deep_dark", "sulfur_caves",
+]
 
 # -----------------------
 #   Options (<= 128)
@@ -2016,6 +2065,20 @@ description = "Physically accurate Snell ray-traced refraction through water"
 type = "bool"
 default = true
 
+[[options]]
+id = "mob_shadows"
+name = "Entity Shadows"
+description = "Cast shadows from mobs, players, and block entities into the shadow map"
+type = "bool"
+default = true
+
+[[options]]
+id = "custom_dynamic_lights"
+name = "Dynamic Entity Lights"
+description = "Add light from held or dropped glowing items and burning entities (requires Dynamic lights in Graphics -> Quality)"
+type = "bool"
+default = false
+
 # ----------------------
 #   Settings Pages
 # ----------------------
@@ -2196,4 +2259,5 @@ items = [
   "rt_shadows_mode", "rt_shadow_softness",
   "rt_gi_mode", "rt_gi_samples",
   "rt_gi_intensity", "rt_refraction",
+  "mob_shadows", "custom_dynamic_lights",
 ]
