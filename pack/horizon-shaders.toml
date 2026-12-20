@@ -1202,6 +1202,7 @@ biomes = [
 [[options]]
 id = "profile"
 name = "Quality Profile"
+description = "High cost. Preset scaling shadows, clouds, AO, fog, and water quality."
 type = "choice"
 values = ["Low", "Medium", "High", "Ultra"]
 default = "High"
@@ -1210,18 +1211,21 @@ default = "High"
 [[options]]
 id = "waving_plants"
 name = "Waving Plants"
+description = "No cost. Wind animation for grass, flowers, and crops."
 type = "bool"
 default = true
 
 [[options]]
 id = "waving_leaves"
 name = "Waving Leaves"
+description = "No cost. Wind animation for tree leaves and foliage."
 type = "bool"
 default = true
 
 [[options]]
 id = "rain_opacity"
 name = "Rain Opacity"
+description = "No cost. Opacity of rain streaks."
 type = "float"
 default = 0.25
 min = 0.0
@@ -1231,6 +1235,7 @@ step = 0.05
 [[options]]
 id = "sea_level"
 name = "Sea Level"
+description = "No cost. World height used for fog and cave detection."
 type = "float"
 default = 63.0
 min = -60.0
@@ -1240,30 +1245,35 @@ step = 1.0
 [[options]]
 id = "moon_phase_brightness_on"
 name = "Moon Phase Brightness"
+description = "No cost. Modulate moonlight brightness with the moon phase."
 type = "bool"
 default = true
 
 [[options]]
 id = "desert_sandstorm_on"
 name = "Desert Sandstorm"
+description = "No cost. Sandstorms instead of rain in deserts and badlands."
 type = "bool"
 default = true
 
 [[options]]
 id = "end_glow"
 name = "End Sky Glow"
+description = "No cost. Atmospheric glow in the End sky."
 type = "bool"
 default = true
 
 [[options]]
 id = "random_weather_variation"
 name = "Random Daily Weather"
+description = "No cost. Daily variation in temperature, humidity, and wind."
 type = "bool"
 default = true
 
 [[options]]
 id = "biome_weather_variation"
 name = "Biome Weather Variation"
+description = "No cost. Adjust daily weather variation by biome climate."
 type = "bool"
 default = true
 
@@ -1271,12 +1281,14 @@ default = true
 [[options]]
 id = "shadows"
 name = "Real-time Shadows"
+description = "High cost. Real-time sun and moon shadow maps."
 type = "bool"
 default = true
 
 [[options]]
 id = "shadow_resolution"
 name = "Shadow Resolution"
+description = "High cost. Shadow map size. Higher values heavily raise GPU load."
 type = "choice"
 values = ["1024", "1536", "2048", "3072", "4096"]
 default = "2048"
@@ -1284,6 +1296,7 @@ default = "2048"
 [[options]]
 id = "shadow_distance"
 name = "Shadow Distance"
+description = "Medium cost. Radius covered by real-time shadows in blocks."
 type = "choice"
 values = ["64", "96", "128", "160", "192", "256"]
 default = "128"
@@ -1291,6 +1304,7 @@ default = "128"
 [[options]]
 id = "sun_path_rotation"
 name = "Sun Path Rotation"
+description = "No cost. Tilt angle of the sun and moon path."
 type = "int"
 default = -35
 min = -40
@@ -1299,12 +1313,14 @@ max = 40
 [[options]]
 id = "shadow_pcf"
 name = "Shadow Filtering (PCF)"
+description = "Medium cost. Soft filtering of shadow edges."
 type = "bool"
 default = true
 
 [[options]]
 id = "shadow_color_opt"
 name = "Colored Shadows"
+description = "Medium cost. Tinted shadows through stained glass and water."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1312,6 +1328,7 @@ default = "Profile"
 [[options]]
 id = "shadow_vps_opt"
 name = "Variable Penumbra Shadows"
+description = "Low cost. Softer shadows further from the casting object."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1319,6 +1336,7 @@ default = "Profile"
 [[options]]
 id = "shadow_penumbra_scale"
 name = "Shadow Softness"
+description = "No cost. Scale of shadow edge softness."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1328,12 +1346,14 @@ step = 0.1
 [[options]]
 id = "sss_sheen"
 name = "Foliage SSS Sheen"
+description = "No cost. Sunlight transmission through leaves and plants."
 type = "bool"
 default = true
 
 [[options]]
 id = "sss_intensity"
 name = "SSS Intensity"
+description = "No cost. Strength of subsurface light scattering."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1343,6 +1363,7 @@ step = 0.05
 [[options]]
 id = "shading_strength"
 name = "Shading Strength"
+description = "No cost. Contrast of directional block face shading."
 type = "float"
 default = 1.0
 min = 0.05
@@ -1352,18 +1373,21 @@ step = 0.05
 [[options]]
 id = "sh_skylight"
 name = "SH Skylight"
+description = "Low cost. Directional ambient lighting from the sky."
 type = "bool"
 default = true
 
 [[options]]
 id = "cloud_shadows"
 name = "Cloud Shadows"
+description = "Low cost. Shadows cast by clouds onto the terrain."
 type = "bool"
 default = true
 
 [[options]]
 id = "cloud_shadows_intensity"
 name = "Cloud Shadows Intensity"
+description = "No cost. Strength of cloud shadows on the ground."
 type = "float"
 default = 0.80
 min = 0.0
@@ -1373,6 +1397,7 @@ step = 0.05
 [[options]]
 id = "colored_lights_opt"
 name = "Colored Block Lighting"
+description = "No cost. Colored light from torches, lava, and glowing blocks."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1380,12 +1405,14 @@ default = "Profile"
 [[options]]
 id = "handheld_lighting"
 name = "Handheld Lighting"
+description = "No cost. Dynamic light from held torches and glowing items."
 type = "bool"
 default = true
 
 [[options]]
 id = "sun_i"
 name = "Sunlight Intensity"
+description = "No cost. Brightness of direct sunlight."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1395,6 +1422,7 @@ step = 0.05
 [[options]]
 id = "moon_i"
 name = "Moonlight Intensity"
+description = "No cost. Brightness of direct moonlight."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1404,6 +1432,7 @@ step = 0.05
 [[options]]
 id = "blocklight_i"
 name = "Blocklight Intensity"
+description = "No cost. Brightness of light from blocks."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1413,6 +1442,7 @@ step = 0.05
 [[options]]
 id = "skylight_i"
 name = "Skylight Intensity"
+description = "No cost. Brightness of ambient sky lighting."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1422,12 +1452,14 @@ step = 0.05
 [[options]]
 id = "nether_use_biome_color"
 name = "Nether Biome Ambient Color"
+description = "No cost. Tint Nether ambient light with the biome color."
 type = "bool"
 default = true
 
 [[options]]
 id = "nether_i"
 name = "Nether Ambient Intensity"
+description = "No cost. Brightness of ambient light in the Nether."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1438,18 +1470,21 @@ step = 0.05
 [[options]]
 id = "vanilla_ao"
 name = "Vanilla Ambient Occlusion"
+description = "No cost. Vanilla corner shading between adjacent blocks."
 type = "bool"
 default = true
 
 [[options]]
 id = "ao_in_sunlight"
 name = "AO in Sunlight"
+description = "No cost. Keep ambient occlusion visible in direct sunlight."
 type = "bool"
 default = true
 
 [[options]]
 id = "shader_ao_opt"
 name = "Shader Ambient Occlusion"
+description = "Low cost. Screen-space ambient occlusion in corners and crevices."
 type = "choice"
 values = ["Profile", "Off", "SSAO", "GTAO"]
 default = "Profile"
@@ -1458,6 +1493,7 @@ default = "Profile"
 [[options]]
 id = "sun_angular_radius"
 name = "Sun Size"
+description = "No cost. Apparent size of the sun disc."
 type = "float"
 default = 2.0
 min = 0.2
@@ -1467,6 +1503,7 @@ step = 0.1
 [[options]]
 id = "moon_angular_radius"
 name = "Moon Size"
+description = "No cost. Apparent size of the moon disc."
 type = "float"
 default = 3.0
 min = 0.2
@@ -1476,12 +1513,14 @@ step = 0.1
 [[options]]
 id = "stars_on"
 name = "Stars"
+description = "Low cost. Night sky starfield."
 type = "bool"
 default = true
 
 [[options]]
 id = "stars_intensity"
 name = "Stars Brightness"
+description = "No cost. Brightness of stars at night."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1491,12 +1530,14 @@ step = 0.05
 [[options]]
 id = "galaxy_on"
 name = "Milky Way Galaxy"
+description = "No cost. Milky Way band across the night sky."
 type = "bool"
 default = false
 
 [[options]]
 id = "galaxy_intensity"
 name = "Galaxy Brightness"
+description = "No cost. Brightness of the galaxy band."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1506,30 +1547,35 @@ step = 0.05
 [[options]]
 id = "rainbows_on"
 name = "Rainbows"
+description = "No cost. Rainbows appearing after rain in sunlight."
 type = "bool"
 default = true
 
 [[options]]
 id = "lightning_flash_on"
 name = "Lightning Flash"
+description = "No cost. Sky and cloud illumination during lightning strikes."
 type = "bool"
 default = true
 
 [[options]]
 id = "end_sun_effect"
 name = "End Black Hole / Sun"
+description = "No cost. Luminous solar halo in the End."
 type = "bool"
 default = true
 
 [[options]]
 id = "atmosphere_sat_boost"
 name = "Atmosphere Saturation Boost"
+description = "No cost. Saturation boost for sky and horizon colors."
 type = "bool"
 default = true
 
 [[options]]
 id = "aurora_normal"
 name = "Aurora (Normal Biomes)"
+description = "No cost. Northern lights at night in regular biomes."
 type = "choice"
 values = ["Never", "Rarely", "Always"]
 default = "Never"
@@ -1537,6 +1583,7 @@ default = "Never"
 [[options]]
 id = "aurora_snow"
 name = "Aurora (Snow Biomes)"
+description = "No cost. Northern lights at night in snowy biomes."
 type = "choice"
 values = ["Never", "Rarely", "Always"]
 default = "Rarely"
@@ -1544,6 +1591,7 @@ default = "Rarely"
 [[options]]
 id = "aurora_brightness"
 name = "Aurora Brightness"
+description = "No cost. Brightness of the northern lights."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1553,48 +1601,56 @@ step = 0.05
 [[options]]
 id = "crepuscular_rays_on"
 name = "Crepuscular Rays"
+description = "No cost. Sun shafts streaming through gaps in clouds."
 type = "bool"
 default = true
 
 [[options]]
 id = "clouds_cumulus"
 name = "Cumulus Clouds"
+description = "Medium cost. Main low-altitude volumetric cumulus clouds."
 type = "bool"
 default = true
 
 [[options]]
 id = "clouds_cumulus_congestus"
 name = "Cumulus Congestus Clouds"
+description = "Low cost. Tall volumetric storm cumulus layer."
 type = "bool"
 default = true
 
 [[options]]
 id = "clouds_altocumulus"
 name = "Altocumulus Clouds"
+description = "Low cost. Mid-altitude broken cloud layer."
 type = "bool"
 default = true
 
 [[options]]
 id = "clouds_cirrus"
 name = "Cirrus Clouds"
+description = "Low cost. High-altitude wispy cirrus clouds."
 type = "bool"
 default = true
 
 [[options]]
 id = "clouds_noctilucent"
 name = "Noctilucent Clouds"
+description = "No cost. Faint glowing night clouds after sunset."
 type = "bool"
 default = true
 
 [[options]]
 id = "blocky_clouds"
 name = "Blocky Clouds"
+description = "No cost. Flat blocky clouds instead of volumetric ones. Faster."
 type = "bool"
 default = false
 
 [[options]]
 id = "clouds_scale"
 name = "Clouds Scale"
+description = "No cost. Size scale of cloud formations."
 type = "float"
 default = 10.0
 min = 1.0
@@ -1605,6 +1661,7 @@ step = 1.0
 [[options]]
 id = "vl_fog_opt"
 name = "Volumetric Fog"
+description = "Medium cost. Volumetric light shafts and atmospheric fog."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1612,12 +1669,14 @@ default = "Profile"
 [[options]]
 id = "lpv_vl_on"
 name = "Colored Fog Lighting"
+description = "Low cost. Colored volumetric glow around light sources in RT mode."
 type = "bool"
 default = true
 
 [[options]]
 id = "overworld_fog_intensity"
 name = "Overworld Fog Intensity"
+description = "No cost. Density of Overworld atmospheric fog."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1627,6 +1686,7 @@ step = 0.05
 [[options]]
 id = "nether_fog_intensity"
 name = "Nether Fog Intensity"
+description = "No cost. Density of fog in the Nether."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1636,12 +1696,14 @@ step = 0.05
 [[options]]
 id = "air_fog_cloudy_noise"
 name = "Cloudy Volumetric Fog"
+description = "No cost. Drifting noise patches inside volumetric fog."
 type = "bool"
 default = true
 
 [[options]]
 id = "air_fog_colored_shafts_opt"
 name = "Colored Light Shafts"
+description = "Low cost. Stained glass tints volumetric light shafts."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1649,18 +1711,21 @@ default = "Profile"
 [[options]]
 id = "border_fog"
 name = "Render Distance Border Fog"
+description = "Low cost. Horizon fog blending distant chunks into the sky."
 type = "bool"
 default = true
 
 [[options]]
 id = "cave_fog"
 name = "Cave Fog"
+description = "No cost. Ambient fog deep underground."
 type = "bool"
 default = true
 
 [[options]]
 id = "bloomy_fog"
 name = "Bloomy Fog"
+description = "No cost. Soft bloom glow scattered through fog."
 type = "bool"
 default = false
 
@@ -1668,24 +1733,28 @@ default = false
 [[options]]
 id = "normal_mapping"
 name = "LabPBR Normal Mapping"
+description = "Low cost. Surface bump detail from LabPBR normal maps."
 type = "bool"
 default = true
 
 [[options]]
 id = "specular_mapping"
 name = "LabPBR Specular Mapping"
+description = "Low cost. Gloss and metal response from LabPBR specular maps."
 type = "bool"
 default = true
 
 [[options]]
 id = "pom"
 name = "Parallax / Relief Mapping"
+description = "Medium cost. Parallax depth illusion for height-mapped resource packs."
 type = "bool"
 default = false
 
 [[options]]
 id = "pom_depth"
 name = "Relief Depth"
+description = "No cost. Depth strength of parallax occlusion mapping."
 type = "float"
 default = 0.25
 min = 0.0
@@ -1695,6 +1764,7 @@ step = 0.05
 [[options]]
 id = "emission_strength"
 name = "Emission Strength"
+description = "No cost. Brightness multiplier for glowing surfaces."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1704,36 +1774,42 @@ step = 0.05
 [[options]]
 id = "hardcoded_specular"
 name = "Hardcoded Specular"
+description = "No cost. Built-in gloss on vanilla metals, ice, and glass."
 type = "bool"
 default = true
 
 [[options]]
 id = "hardcoded_emission"
 name = "Hardcoded Emission"
+description = "No cost. Built-in glow on vanilla torches, lava, and lamps."
 type = "bool"
 default = true
 
 [[options]]
 id = "hardcoded_sss"
 name = "Hardcoded SSS"
+description = "No cost. Built-in translucency on leaves, snow, and plants."
 type = "bool"
 default = true
 
 [[options]]
 id = "rain_puddles"
 name = "Rain Puddles"
+description = "Low cost. Reflective puddles forming on ground during rain."
 type = "bool"
 default = true
 
 [[options]]
 id = "reflections"
 name = "Reflections"
+description = "Medium cost. Reflections on water, ice, glass, and metals."
 type = "bool"
 default = true
 
 [[options]]
 id = "environment_reflections_opt"
 name = "Screen-Space Reflections"
+description = "Low cost. Screen-space reflections of nearby terrain."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1741,18 +1817,21 @@ default = "Profile"
 [[options]]
 id = "sky_reflections"
 name = "Sky Reflections"
+description = "No cost. Sky and cloud reflections on glossy surfaces."
 type = "bool"
 default = true
 
 [[options]]
 id = "ssr_roughness_support"
 name = "Rough Reflections"
+description = "Low cost. Blurred reflections on rough surfaces via mip prefilter."
 type = "bool"
 default = true
 
 [[options]]
 id = "water_refraction"
 name = "Water Refraction"
+description = "No cost. Light bending distortion seen underwater."
 type = "bool"
 default = true
 
@@ -1760,12 +1839,14 @@ default = true
 [[options]]
 id = "water_waves"
 name = "Water Waves"
+description = "Low cost. Animated wave normals on water surfaces."
 type = "bool"
 default = true
 
 [[options]]
 id = "water_wave_strength"
 name = "Water Wave Strength"
+description = "No cost. Height and intensity of water waves."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1775,6 +1856,7 @@ step = 0.05
 [[options]]
 id = "water_parallax_opt"
 name = "Water Parallax"
+description = "No cost. Extra wave depth illusion at grazing angles."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1782,12 +1864,14 @@ default = "Profile"
 [[options]]
 id = "water_displacement"
 name = "Water Displacement"
+description = "No cost. Vertex wave motion along the water surface."
 type = "bool"
 default = true
 
 [[options]]
 id = "water_caustics_opt"
 name = "Water Caustics"
+description = "Low cost. Moving sunlight patterns on underwater blocks."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "Profile"
@@ -1795,24 +1879,28 @@ default = "Profile"
 [[options]]
 id = "water_edge_highlight"
 name = "Water Edge Highlight"
+description = "No cost. Bright foam-like highlight where water meets blocks."
 type = "bool"
 default = true
 
 [[options]]
 id = "snells_window"
 name = "Snell's Window"
+description = "No cost. Circular total internal reflection looking up underwater."
 type = "bool"
 default = false
 
 [[options]]
 id = "biome_water_color"
 name = "Biome Water Color"
+description = "No cost. Blend biome water tint into water absorption."
 type = "bool"
 default = true
 
 [[options]]
 id = "water_texture_mode"
 name = "Water Texture"
+description = "No cost. Blending style of the vanilla water texture."
 type = "choice"
 values = ["Off", "Highlight", "Vanilla", "Highlight Underground"]
 default = "Highlight Underground"
@@ -1821,12 +1909,14 @@ default = "Highlight Underground"
 [[options]]
 id = "bloom_on"
 name = "Bloom"
+description = "Low cost. Soft glow halo around bright lights and sky."
 type = "bool"
 default = true
 
 [[options]]
 id = "bloom_intensity"
 name = "Bloom Intensity"
+description = "No cost. Strength of the bloom glow effect."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1836,12 +1926,14 @@ step = 0.05
 [[options]]
 id = "dof_on"
 name = "Depth of Field"
+description = "Low cost. Blurring out-of-focus foreground and background."
 type = "bool"
 default = false
 
 [[options]]
 id = "dof_focus"
 name = "DoF Focus Distance"
+description = "No cost. Focus distance in blocks, or negative for autofocus."
 type = "float"
 default = -1.0
 min = -1.0
@@ -1851,30 +1943,35 @@ step = 1.0
 [[options]]
 id = "motion_blur_on"
 name = "Motion Blur"
+description = "Low cost. Camera movement blur when turning quickly."
 type = "bool"
 default = false
 
 [[options]]
 id = "taa"
 name = "Temporal Anti-Aliasing (TAA)"
+description = "Low cost. Temporal anti-aliasing for smoother edges and clouds."
 type = "bool"
 default = true
 
 [[options]]
 id = "fxaa_on"
 name = "FXAA"
+description = "Low cost. Fast post-process edge anti-aliasing."
 type = "bool"
 default = true
 
 [[options]]
 id = "cas_on"
 name = "Contrast Adaptive Sharpening"
+description = "Low cost. Adaptive sharpening filter for crisp detail."
 type = "bool"
 default = true
 
 [[options]]
 id = "cas_intensity"
 name = "CAS Intensity"
+description = "No cost. Strength of adaptive image sharpening."
 type = "float"
 default = 0.50
 min = 0.0
@@ -1884,12 +1981,14 @@ step = 0.05
 [[options]]
 id = "vignette_on"
 name = "Vignette"
+description = "No cost. Subtle darkening around screen corners."
 type = "bool"
 default = true
 
 [[options]]
 id = "vignette_intensity"
 name = "Vignette Intensity"
+description = "No cost. Strength of corner darkening."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1899,6 +1998,7 @@ step = 0.05
 [[options]]
 id = "tonemap_mode"
 name = "Tonemap Operator"
+description = "Low cost. HDR to SDR tone mapping curve."
 type = "choice"
 values = ["Lottes", "ACES Fit", "ACES Full", "Hejl 2015", "Hejl Burgess", "Tech", "Uncharted 2", "Ozius", "Reinhard", "Reinhard Jodie"]
 default = "Lottes"
@@ -1906,6 +2006,7 @@ default = "Lottes"
 [[options]]
 id = "grade_brightness"
 name = "Brightness"
+description = "No cost. Final image brightness adjustment."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1915,6 +2016,7 @@ step = 0.05
 [[options]]
 id = "grade_contrast"
 name = "Contrast"
+description = "No cost. Final image contrast adjustment."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1924,6 +2026,7 @@ step = 0.05
 [[options]]
 id = "grade_saturation"
 name = "Saturation"
+description = "No cost. Final image color saturation."
 type = "float"
 default = 1.0
 min = 0.0
@@ -1933,6 +2036,7 @@ step = 0.05
 [[options]]
 id = "grade_white_balance"
 name = "White Balance (K)"
+description = "No cost. Color temperature shift toward warm or cool."
 type = "int"
 default = 6500
 min = 4000
@@ -1941,12 +2045,14 @@ max = 9000
 [[options]]
 id = "purkinje_shift_on"
 name = "Purkinje Shift"
+description = "No cost. Desaturated cool tint in very dark scenes."
 type = "bool"
 default = true
 
 [[options]]
 id = "auto_exposure_mode"
 name = "Auto Exposure"
+description = "Low cost. Automatic brightness adaptation like a camera eye."
 type = "choice"
 values = ["Off", "Simple", "Histogram"]
 default = "Off"
@@ -1954,6 +2060,7 @@ default = "Off"
 [[options]]
 id = "manual_exposure_value"
 name = "Manual Exposure Bias"
+description = "No cost. Fixed exposure offset when auto-exposure is off."
 type = "float"
 default = 0.0
 min = -6.0
@@ -1964,18 +2071,21 @@ step = 0.25
 [[options]]
 id = "white_world"
 name = "White World"
+description = "No cost. Replace block albedo with white for lighting debugging."
 type = "bool"
 default = false
 
 [[options]]
 id = "fancy_nether_portal"
 name = "Fancy Nether Portal"
+description = "No cost. Parallax depth glow inside Nether portals."
 type = "bool"
 default = true
 
 [[options]]
 id = "debug_view"
 name = "Debug View"
+description = "No cost. Visualize internal render buffers for debugging."
 type = "choice"
 values = ["Off", "Sky Map", "Clouds", "Cloud Shadows", "AO", "Volumetric Fog", "Surface Normals", "Scattering LUT", "Weather"]
 default = "Off"
@@ -1984,14 +2094,14 @@ default = "Off"
 [[options]]
 id = "rt_enabled"
 name = "Hardware Ray Tracing"
-description = "Master switch for hardware ray tracing features (falls back to standard Photon when RT is unavailable in Horizon)"
+description = "High cost. Master switch for hardware ray tracing features."
 type = "bool"
 default = true
 
 [[options]]
 id = "rt_reflections_mode"
 name = "RT Reflections"
-description = "Trace hardware rays for opaque PBR surfaces, water and translucent glass"
+description = "Medium cost. Ray-traced reflections for off-screen terrain and entities."
 type = "choice"
 values = ["Off", "Solid + Water", "Full (+Entities)"]
 default = "Full (+Entities)"
@@ -1999,7 +2109,7 @@ default = "Full (+Entities)"
 [[options]]
 id = "rt_reflection_distance"
 name = "RT Reflection Distance"
-description = "Maximum ray tracing distance in blocks for reflections"
+description = "Low cost. Maximum trace distance for RT reflections."
 type = "int"
 default = 128
 min = 32
@@ -2008,7 +2118,7 @@ max = 256
 [[options]]
 id = "rt_shadows_mode"
 name = "RT Shadows"
-description = "Hardware ray-traced sun and moon shadows (with colored stained glass and contact precision)"
+description = "Medium cost. Ray-traced sun, moon, and stained-glass shadows."
 type = "choice"
 values = ["Off", "Contact + Colored", "Full Sun & Moon"]
 default = "Full Sun & Moon"
@@ -2016,7 +2126,7 @@ default = "Full Sun & Moon"
 [[options]]
 id = "rt_shadow_softness"
 name = "RT Shadow Softness"
-description = "Angular penumbra scale for RT sun and moon shadows"
+description = "No cost. Angular softness of ray-traced shadows."
 type = "float"
 default = 1.0
 min = 0.0
@@ -2026,7 +2136,7 @@ step = 0.1
 [[options]]
 id = "rt_gi_mode"
 name = "RT AO & Indirect GI"
-description = "Hardware ray-traced ambient occlusion and single-bounce colored diffuse global illumination"
+description = "High cost. RT AO matches GTAO cost; Indirect GI heavily raises load."
 type = "choice"
 values = ["Off", "RT AO Only", "RT AO + Indirect GI"]
 default = "RT AO Only"
@@ -2034,7 +2144,7 @@ default = "RT AO Only"
 [[options]]
 id = "rt_gi_samples"
 name = "RT GI Samples"
-description = "Hemisphere ray count per pixel in the half-res RT AO/GI pass"
+description = "Medium cost. Hemisphere ray count per pixel for RT AO and GI."
 type = "int"
 default = 2
 min = 1
@@ -2043,7 +2153,7 @@ max = 8
 [[options]]
 id = "rt_gi_intensity"
 name = "RT GI Intensity"
-description = "Strength of colored indirect bounce lighting from sunlight, sky, and emissive blocks"
+description = "No cost. Strength of colored indirect bounce lighting."
 type = "float"
 default = 1.0
 min = 0.0
@@ -2053,7 +2163,7 @@ step = 0.1
 [[options]]
 id = "rt_block_lights"
 name = "RT Block Lights"
-description = "Hardware ray-traced local block light occlusion and colored stained-glass transmission"
+description = "Medium cost. Ray-traced occlusion for local block lights."
 type = "choice"
 values = ["Profile", "Off", "On"]
 default = "On"
@@ -2061,21 +2171,21 @@ default = "On"
 [[options]]
 id = "rt_refraction"
 name = "RT Refraction"
-description = "Physically accurate Snell ray-traced refraction through water"
+description = "Medium cost. Ray-traced Snell refraction through water."
 type = "bool"
 default = true
 
 [[options]]
 id = "mob_shadows"
 name = "Entity Shadows"
-description = "Cast shadows from mobs, players, and block entities into the shadow map"
+description = "Low cost. Shadows from mobs, players, and block entities."
 type = "bool"
 default = true
 
 [[options]]
 id = "custom_dynamic_lights"
 name = "Dynamic Entity Lights"
-description = "Add light from held or dropped glowing items and burning entities (requires Dynamic lights in Graphics -> Quality)"
+description = "Low cost. Dynamic light from glowing items and burning entities (enable in Graphics -> Quality)."
 type = "bool"
 default = false
 
