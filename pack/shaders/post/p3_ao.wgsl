@@ -27,9 +27,13 @@ fn compute_screen_space_shadow(
     let ssrt_view_pos = screen_to_view_pos_mat(frame.projection_inverse, ray_uv, depth, frame.jitter, true);
     let ssrt_lin_z = max0(-ssrt_view_pos.z);
 
-    // Lift start point off the surface along view_normal so grazing sun rays over flat terrain
-    // never self-intersect due to +-0.5 px depth-buffer quantization.
-    let start_view = ssrt_view_pos + view_normal * (0.04 + 0.002 * ssrt_lin_z);
+    // Lift start point off sunlit surfaces ONLY when the sun ray moves toward the camera
+    // (view_light_dir.z > 0, grazing flat terrain); backlit foliage (NoL <= 0) and rays toward
+    // the sun in front of the camera keep zero bias so backlit crowns preserve thin SSS exit depth.
+    let facing_sun = smoothstep(0.0, 0.08, dot(view_normal, view_light_dir));
+    let toward_cam = smoothstep(0.0, 0.15, view_light_dir.z);
+    let normal_bias = (0.04 + 0.002 * ssrt_lin_z) * facing_sun * toward_cam;
+    let start_view = ssrt_view_pos + view_normal * normal_bias;
     var step_t = min(1.0, max(0.05, 0.25 * ssrt_lin_z));
     if (view_light_dir.z > 1e-4) {
         step_t = min(step_t, max(0.01, (-start_view.z - 0.05) / view_light_dir.z));

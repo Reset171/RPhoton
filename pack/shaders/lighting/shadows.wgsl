@@ -495,7 +495,8 @@ fn blend_distant_shadow_ssrt(
     skylight: f32,
     ssrt_vis: f32,
     ssrt_sss_depth: f32,
-    ssrt_valid: bool
+    ssrt_valid: bool,
+    is_thin_plant: bool
 ) -> DistantShadowResult {
     let fade = clamp01(shadow_dist_fade);
     if (!opt_shadow_ssrt()) {
@@ -518,5 +519,9 @@ fn blend_distant_shadow_ssrt(
         -1.0,
         fade > 0.5 && sss_dist < 0.0
     );
-    return DistantShadowResult(out_sh, out_sss, select(fade, 0.0, ssrt_valid));
+    // Half-res SSRT resolves distant tree canopies cleanly, but sub-pixel distant grass tufts
+    // (sheen_amount > 0.75) often sample adjacent sunlit ground (ssrt_sss == 0.0); keep Photon's
+    // distant SSS attenuation there so backlit grass under the sun never blows out with sheen.
+    let keep_distant_atten = !ssrt_valid || (is_thin_plant && sss_dist >= 0.0 && sss_dist < 0.05);
+    return DistantShadowResult(out_sh, out_sss, select(0.0, fade, keep_distant_atten));
 }

@@ -155,7 +155,7 @@ fn entity(input: EntityInput) -> Surface {
             }
             let dsh = blend_distant_shadow_ssrt(
                 sh_near, sss_d_near, shadow_dist_fade, light_levels.y,
-                hist.ssrt_vis, hist.ssrt_sss, hist.ssrt_valid
+                hist.ssrt_vis, hist.ssrt_sss, hist.ssrt_valid, false
             );
             shadows_col = dsh.shadows_col;
             sss_depth = dsh.sss_depth;

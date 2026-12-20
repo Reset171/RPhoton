@@ -302,7 +302,9 @@ fn shade_translucent_material(input: MaterialInput, portal_lod: f32) -> Surface 
                     mat.sss_amount, &shadow_dist_fade, &sss_d_near
                 );
             }
-            let dsh = blend_distant_shadow_ssrt(sh_near, sss_d_near, shadow_dist_fade, light_levels.y, 1.0, 0.0, false);
+            let dsh = blend_distant_shadow_ssrt(
+                sh_near, sss_d_near, shadow_dist_fade, light_levels.y, 1.0, 0.0, false, false
+            );
             shadows_col = dsh.shadows_col;
             sss_depth = dsh.sss_depth;
             diffuse_fade = dsh.diffuse_fade;
@@ -623,7 +625,7 @@ fn material(input: MaterialInput) -> Surface {
             }
             let dsh = blend_distant_shadow_ssrt(
                 sh_near, sss_d_near, shadow_dist_fade, light_levels.y,
-                hist.ssrt_vis, hist.ssrt_sss, hist.ssrt_valid
+                hist.ssrt_vis, hist.ssrt_sss, hist.ssrt_valid, mat.sheen_amount > 0.75
             );
             shadows_col = dsh.shadows_col;
             sss_depth = dsh.sss_depth;

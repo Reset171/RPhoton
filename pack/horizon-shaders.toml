@@ -107,7 +107,10 @@ file = "shaders/fog/weather_stage.wgsl"
 [shadow]
 resolution = 2048
 distance = 128.0
-solid_materials = [97]
+# Tinted glass (97) + small/tall plants (2..4): Horizon's shadow pass samples mipmapped sprite alpha
+# at 0.5 cutoff (vs Photon shadow.fsh textureLod(..., 0) at 0.1), which otherwise discards grass blades
+# beyond ~20 blocks and breaks both grass shadows and blocker_search sss_depth.
+solid_materials = [2, 3, 4, 97]
 option = "shadows"
 resolution_option = "shadow_resolution"
 distance_option = "shadow_distance"
