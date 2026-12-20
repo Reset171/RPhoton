@@ -1334,6 +1334,14 @@ values = ["Profile", "Off", "On"]
 default = "Profile"
 
 [[options]]
+id = "shadow_ssrt_opt"
+name = "Screen-Space Shadows (SSRT)"
+description = "Low cost. Screen-space shadows and foliage self-shadowing beyond shadow distance."
+type = "choice"
+values = ["Profile", "Off", "On"]
+default = "Profile"
+
+[[options]]
 id = "shadow_penumbra_scale"
 name = "Shadow Softness"
 description = "No cost. Scale of shadow edge softness."
@@ -2241,6 +2249,7 @@ items = [
   "shadow_resolution", "shadow_distance",
   "sun_path_rotation", "shadow_penumbra_scale",
   "shadow_color_opt", "shadow_vps_opt",
+  "shadow_ssrt_opt", "",
 ]
 
 [[pages]]

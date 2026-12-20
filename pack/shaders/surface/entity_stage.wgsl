@@ -3,22 +3,24 @@
 // damage/TNT overlay in sRGB, entity material IDs, soft shadows, cloud shadows,
 // SH skylight, colored blocklight, GGX highlight, border/common fog, and surface export.
 
-fn sample_entity_ao(
-    scene_pos: vec3<f32>,
-    normal: vec3<f32>,
-    ao_out: ptr<function, f32>,
-    ambient_sss_out: ptr<function, f32>,
-    bent_normal_out: ptr<function, vec3<f32>>,
-    indirect_gi_out: ptr<function, vec3<f32>>
-) {
-    *ao_out = 1.0;
-    *ambient_sss_out = 0.0;
-    *bent_normal_out = normal;
-    *indirect_gi_out = vec3<f32>(0.0);
+struct EntityHistory {
+    ao: f32,
+    ambient_sss: f32,
+    bent_normal: vec3<f32>,
+    indirect_gi: vec3<f32>,
+    ssrt_vis: f32,
+    ssrt_sss: f32,
+    ssrt_valid: bool,
+};
+
+fn sample_entity_ao(scene_pos: vec3<f32>, normal: vec3<f32>) -> EntityHistory {
+    var out = EntityHistory(1.0, 0.0, normal, vec3<f32>(0.0), 1.0, 0.0, false);
 
     let rt_gi_mode_eff = select(RT_GI_OFF, opt_rt_gi_mode(), rt_is_active());
-    if ((opt_shader_ao() == AO_MODE_NONE && rt_gi_mode_eff == RT_GI_OFF) || frame.reset_reasons != 0u) {
-        return;
+    let want_ao = opt_shader_ao() != AO_MODE_NONE || rt_gi_mode_eff != RT_GI_OFF;
+    let want_ssrt = opt_shadow_ssrt() && frame.dimension != -1;
+    if ((!want_ao && !want_ssrt) || frame.reset_reasons != 0u) {
+        return out;
     }
 
     let prev_screen = reproject_world_pos_mat(
@@ -29,7 +31,7 @@ fn sample_entity_ao(
         false
     );
     if (any(prev_screen.xy < vec2<f32>(0.0)) || any(prev_screen.xy > vec2<f32>(1.0))) {
-        return;
+        return out;
     }
 
     let cur_view = (frame.view * vec4<f32>(scene_pos, 1.0)).xyz;
@@ -38,20 +40,28 @@ fn sample_entity_ao(
     let half_dims = vec2<i32>(textureDimensions(ao_history_previous, 0));
     let max_t = half_dims - vec2<i32>(1);
     let t = clamp(vec2<i32>(prev_screen.xy * vec2<f32>(half_dims)), vec2<i32>(0), max_t);
-    let m = unpack_ao_meta(textureLoad(ao_meta_previous, t, 0).x);
-    if (m.y <= 0.0 || abs(m.x - cur_lin_z) > 0.35) {
-        return;
+    let m = unpack_ao_meta_full(textureLoad(ao_meta_previous, t, 0).x);
+    if (m.x <= 0.0 || m.y <= 0.0 || abs(m.x - cur_lin_z) > max(0.35, cur_lin_z * 0.05)) {
+        return out;
+    }
+
+    out.ssrt_vis = m.z;
+    out.ssrt_sss = m.w;
+    out.ssrt_valid = true;
+
+    if (!want_ao) {
+        return out;
     }
 
     let a = textureLoad(ao_history_previous, t, 0);
     if (rt_gi_mode_eff == RT_GI_FULL) {
-        *ao_out = clamp01(a.a);
-        *indirect_gi_out = max0_3(a.rgb) * rt_gi_intensity;
-        return;
+        out.ao = clamp01(a.a);
+        out.indirect_gi = max0_3(a.rgb) * rt_gi_intensity;
+        return out;
     }
 
-    *ao_out = clamp01(a.x);
-    *ambient_sss_out = clamp01(a.y);
+    out.ao = clamp01(a.x);
+    out.ambient_sss = clamp01(a.y);
     let bent_xy = clamp01_2(a.zw) * 2.0 - vec2<f32>(1.0);
     let bent_z = sqrt(clamp01(1.0 - dot(bent_xy, bent_xy)));
     let prev_view_mat = mat3x3<f32>(
@@ -60,10 +70,8 @@ fn sample_entity_ao(
         frame_state_buf[FS_PREV_VIEW_2].xyz
     );
     var bent = normalize_safe3(vec3<f32>(bent_xy, bent_z) * prev_view_mat);
-    if (dot(bent, normal) < EPS) {
-        bent = normal;
-    }
-    *bent_normal_out = bent;
+    out.bent_normal = select(bent, normal, dot(bent, normal) < EPS);
+    return out;
 }
 
 fn entity(input: EntityInput) -> Surface {
@@ -109,13 +117,11 @@ fn entity(input: EntityInput) -> Surface {
 
     let is_particle = input.kind == 4u;
 
-    var ao = 1.0;
-    var ambient_sss = 0.0;
-    var bent_normal = normal;
-    var indirect_gi = vec3<f32>(0.0);
+    var hist = EntityHistory(1.0, 0.0, normal, vec3<f32>(0.0), 1.0, 0.0, false);
     if (!input.translucent && !is_particle) {
-        sample_entity_ao(scene_pos, normal, &ao, &ambient_sss, &bent_normal, &indirect_gi);
+        hist = sample_entity_ao(scene_pos, normal);
     }
+    let ao = hist.ao;
 
     // Photon renders particles with #define NO_NORMAL (NoL = 1.0) so billboards never turn black facing away from sun.
     let NoL = select(dot(normal, frame.light_direction), 1.0, is_particle);
@@ -127,6 +133,7 @@ fn entity(input: EntityInput) -> Surface {
     let cloud_sh = get_cloud_shadows(scene_pos);
     var shadows_col = vec3<f32>(1.0);
     var shadow_dist_fade = 1.0;
+    var diffuse_fade = 1.0;
     var sss_depth = 0.0;
 
     if (frame.dimension != -1) {
@@ -146,9 +153,13 @@ fn entity(input: EntityInput) -> Surface {
                     &sss_d_near
                 );
             }
-            let sh_distant = get_lightmap_shadows(light_levels.y);
-            shadows_col = mix(sh_near, vec3<f32>(sh_distant), clamp01(shadow_dist_fade));
-            sss_depth = mix(sss_d_near, 0.0, clamp01(shadow_dist_fade));
+            let dsh = blend_distant_shadow_ssrt(
+                sh_near, sss_d_near, shadow_dist_fade, light_levels.y,
+                hist.ssrt_vis, hist.ssrt_sss, hist.ssrt_valid
+            );
+            shadows_col = dsh.shadows_col;
+            sss_depth = dsh.sss_depth;
+            diffuse_fade = dsh.diffuse_fade;
         }
     }
 
@@ -157,19 +168,19 @@ fn entity(input: EntityInput) -> Surface {
         scene_pos,
         normal,
         normal,
-        bent_normal,
+        hist.bent_normal,
         shadows_col,
         light_levels,
         ao,
-        ambient_sss,
+        hist.ambient_sss,
         sss_depth,
         cloud_sh,
-        shadow_dist_fade,
+        diffuse_fade,
         input.colored_light,
         NoL,
         LoV
     );
-    color += indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
+    color += hist.indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
     if (frame.dimension != -1 && !is_particle) {
         let is_night = frame.dimension == 0 && frame.day_time >= 0.5;

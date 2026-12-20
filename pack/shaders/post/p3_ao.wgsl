@@ -8,6 +8,110 @@ const GTAO_FALLOFF_START: f32 = 0.75;
 const SSAO_STEPS: i32 = 12;
 const SSAO_RADIUS: f32 = 2.0;
 const SSAO_MAX_RADIUS_SCREEN: f32 = 0.05;
+const SHADOW_SSRT_STEPS: i32 = 10;
+const SHADOW_SSRT_Z_TOLERANCE: f32 = 10.0;
+
+// Reversed-Z 1:1 port of Photon include/lighting/shadows/ssrt.glsl.
+// Returns vec2(visibility 0..1, sss_depth in blocks or -1.0 when blocked).
+fn compute_screen_space_shadow(
+    view_texel: vec2<i32>,
+    depth: f32,
+    view_normal: vec3<f32>,
+    dither: f32,
+    full_dims: vec2<i32>,
+    full_dims_f: vec2<f32>,
+    px_size: vec2<f32>
+) -> vec2<f32> {
+    let view_light_dir = normalize_safe3((frame.view * vec4<f32>(frame.light_direction, 0.0)).xyz);
+    let ray_uv = (vec2<f32>(view_texel) + vec2<f32>(0.5)) * px_size;
+    let ssrt_view_pos = screen_to_view_pos_mat(frame.projection_inverse, ray_uv, depth, frame.jitter, true);
+    let ssrt_lin_z = max0(-ssrt_view_pos.z);
+
+    // Lift start point off the surface along view_normal so grazing sun rays over flat terrain
+    // never self-intersect due to +-0.5 px depth-buffer quantization.
+    let start_view = ssrt_view_pos + view_normal * (0.04 + 0.002 * ssrt_lin_z);
+    var step_t = min(1.0, max(0.05, 0.25 * ssrt_lin_z));
+    if (view_light_dir.z > 1e-4) {
+        step_t = min(step_t, max(0.01, (-start_view.z - 0.05) / view_light_dir.z));
+    }
+
+    let ray_origin_screen = view_to_screen_pos_mat(frame.projection, start_view, frame.jitter, true);
+    let p1_screen = view_to_screen_pos_mat(
+        frame.projection,
+        start_view + view_light_dir * step_t,
+        frame.jitter,
+        true
+    );
+    let delta_screen = p1_screen - ray_origin_screen;
+    if (dot(delta_screen, delta_screen) <= 1e-12) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let ray_dir_screen = normalize_safe3(delta_screen);
+
+    let box_edge = select(vec3<f32>(0.0), vec3<f32>(1.0), ray_dir_screen >= vec3<f32>(0.0));
+    var ray_length = min_of3(abs(box_edge - ray_origin_screen) / max(abs(ray_dir_screen), vec3<f32>(EPS)));
+    ray_length = min(ray_length, max(0.1, exp(-max0(length(start_view) * 0.025 - 1.0))));
+
+    const STEP_RATIO: f32 = 2.0;
+    let initial_step_scale = (STEP_RATIO - 1.0) / (exp2(f32(SHADOW_SSRT_STEPS)) - 1.0);
+    var step_length = ray_length * initial_step_scale;
+    var ray_pos = ray_origin_screen + length(px_size) * ray_dir_screen;
+
+    var hit = false;
+    var hit_after_sss = false;
+    var sss_raymarch = true;
+    var exit_pos = ray_origin_screen;
+
+    for (var i: i32 = 0; i < SHADOW_SSRT_STEPS; i = i + 1) {
+        step_length *= STEP_RATIO;
+        let ray_step = ray_dir_screen * step_length;
+        let dithered_pos = ray_pos + dither * ray_step;
+        ray_pos += ray_step;
+
+        if (any(dithered_pos < vec3<f32>(0.0)) || any(dithered_pos > vec3<f32>(1.0))) {
+            break;
+        }
+
+        let sample_t = clamp(vec2<i32>(dithered_pos.xy * full_dims_f), vec2<i32>(0), full_dims - vec2<i32>(1));
+        if (all(sample_t == view_texel)) {
+            continue;
+        }
+        let sample_depth = textureLoad(opaque_depth, sample_t, 0);
+        let z_ray = screen_depth_to_linear_z(frame.projection_inverse, dithered_pos.z);
+        let z_sample = screen_depth_to_linear_z(frame.projection_inverse, sample_depth);
+
+        let inside = ssrt_depth_hit(sample_depth, dithered_pos.z, z_ray, z_sample, SHADOW_SSRT_Z_TOLERANCE);
+        hit = inside || hit;
+
+        if (sss_raymarch) {
+            if (!inside) {
+                exit_pos = dithered_pos;
+                sss_raymarch = false;
+            }
+        } else {
+            hit_after_sss = inside || hit_after_sss;
+            if (hit) {
+                break;
+            }
+        }
+    }
+
+    var sss_depth = 0.0;
+    if (hit_after_sss || (hit && sss_raymarch)) {
+        sss_depth = -1.0;
+    } else if (hit) {
+        let exit_view = screen_to_view_pos_mat(
+            frame.projection_inverse,
+            exit_pos.xy,
+            exit_pos.z,
+            frame.jitter,
+            true
+        );
+        sss_depth = max0(distance(ssrt_view_pos, exit_view) * 0.2);
+    }
+
+    return vec2<f32>(select(1.0, 0.0, hit), sss_depth);
+}
 
 fn rt_gi_soft_clamp(rgb: vec3<f32>, knee: f32, ceiling: f32) -> vec3<f32> {
     let lum = dot(rgb, LUMINANCE_REC2020);
@@ -306,6 +410,9 @@ fn compute(input: ComputeInput) {
     var ao_val = vec2<f32>(1.0, 0.0);
     var bent_view = vec3<f32>(0.0, 1.0, 0.0);
     var gi_rgb = vec3<f32>(0.0);
+    var ssrt_vis = 1.0;
+    var ssrt_sss_depth = 0.0;
+    var need_ssrt = false;
 
     if (has_geo) {
         let screen_pos = vec3<f32>(uv, depth);
@@ -380,6 +487,28 @@ fn compute(input: ComputeInput) {
         if (dot(bent_view, view_normal) < EPS) {
             bent_view = view_normal;
         }
+
+        // Compute Photon SHADOW_SSRT beyond near shadow coverage (zero cost on near terrain)
+        let rt_full_active = rt_is_active()
+            && opt_rt_shadows_mode() == RT_SHADOW_FULL
+            && frame.ray_distance > 1.0;
+        let rt_full_covers = rt_full_active
+            && max(abs(scene_pos.x), abs(scene_pos.z)) < frame.ray_distance * 0.85;
+        let near_cutoff = max(min(frame.shadow_distance, frame.render_distance) * 0.72, 16.0);
+        let beyond_near = select(
+            frame.has_shadow == 0u || length_squared3(scene_pos) > sqr(near_cutoff),
+            !rt_full_covers,
+            rt_full_active
+        );
+        need_ssrt = opt_shadow_ssrt() && frame.dimension != -1 && beyond_near;
+        if (need_ssrt) {
+            let ssrt_dither = r1_seed(i32(frame.frame_index), n0);
+            let ssrt_res = compute_screen_space_shadow(
+                view_texel, depth, view_normal, ssrt_dither, full_dims, full_dims_f, px_size
+            );
+            ssrt_vis = ssrt_res.x;
+            ssrt_sss_depth = ssrt_res.y;
+        }
     }
 
     if (!in_valid) {
@@ -424,7 +553,7 @@ fn compute(input: ComputeInput) {
             );
         }
         let prev_t = clamp(vec2<i32>(prev_screen.xy * half_dims_f), vec2<i32>(0), half_dims - vec2<i32>(1));
-        let ao_m = unpack_ao_meta(textureLoad(ao_meta_previous, prev_t, 0).x);
+        let ao_m = unpack_ao_meta_full(textureLoad(ao_meta_previous, prev_t, 0).x);
         let hist_lin_z = ao_m.x;
         var pixel_age = min(ao_m.y, max_accum);
 
@@ -439,6 +568,21 @@ fn compute(input: ComputeInput) {
 
             pixel_age *= depth_weight * offcenter_rej;
             var history_weight = pixel_age / (pixel_age + 1.0);
+
+            if (need_ssrt) {
+                let ssrt_w = min(history_weight, 0.80);
+                ssrt_vis = mix(ssrt_vis, ao_m.z, ssrt_w);
+                let cur_b = ssrt_sss_depth < 0.0;
+                let hist_b = ao_m.w < 0.0;
+                if (cur_b && hist_b) {
+                    ssrt_sss_depth = -1.0;
+                } else {
+                    let cur_d = select(ssrt_sss_depth, 4.0, cur_b);
+                    let hist_d = select(ao_m.w, 4.0, hist_b);
+                    let blended_d = mix(cur_d, hist_d, ssrt_w);
+                    ssrt_sss_depth = select(blended_d, -1.0, blended_d > 3.5);
+                }
+            }
 
             if (is_rt_gi_full) {
                 history_weight = max(history_weight, 0.94 * depth_weight * smoothstep(2.0, 12.0, pixel_age));
@@ -477,6 +621,6 @@ fn compute(input: ComputeInput) {
     textureStore(
         ao_meta,
         half_texel,
-        vec4<u32>(pack_ao_meta(lin_z, out_age), 0u, 0u, 0u)
+        vec4<u32>(pack_ao_meta_full(lin_z, out_age, ssrt_vis, ssrt_sss_depth), 0u, 0u, 0u)
     );
 }

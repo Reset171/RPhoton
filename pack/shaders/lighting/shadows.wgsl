@@ -479,3 +479,44 @@ fn get_filtered_shadows(
     }
     return map_sh;
 }
+
+struct DistantShadowResult {
+    shadows_col: vec3<f32>,
+    sss_depth: f32,
+    diffuse_fade: f32,
+};
+
+// Blend near shadow-map/RT shadows with distant SHADOW_SSRT (or lightmap fallback when SSRT is off).
+// Matches Photon d4_deferred_shading.fsh:506-566 (passes diffuse_fade=0.0 when SSRT supplies real depth).
+fn blend_distant_shadow_ssrt(
+    sh_near: vec3<f32>,
+    sss_d_near: f32,
+    shadow_dist_fade: f32,
+    skylight: f32,
+    ssrt_vis: f32,
+    ssrt_sss_depth: f32,
+    ssrt_valid: bool
+) -> DistantShadowResult {
+    let fade = clamp01(shadow_dist_fade);
+    if (!opt_shadow_ssrt()) {
+        let sh_dist = get_lightmap_shadows(skylight);
+        return DistantShadowResult(
+            mix(sh_near, vec3<f32>(sh_dist), fade),
+            mix(sss_d_near, 0.0, fade),
+            fade
+        );
+    }
+    var sh_dist = get_lightmap_shadows(skylight);
+    var sss_dist = select(0.5, -1.0, sh_dist < 0.5);
+    if (ssrt_valid) {
+        sh_dist = ssrt_vis * get_lightmap_light_leak_prevention(skylight);
+        sss_dist = ssrt_sss_depth;
+    }
+    let out_sh = mix(sh_near, vec3<f32>(sh_dist), fade);
+    let out_sss = select(
+        mix(sss_d_near, max0(sss_dist), fade),
+        -1.0,
+        fade > 0.5 && sss_dist < 0.0
+    );
+    return DistantShadowResult(out_sh, out_sss, select(fade, 0.0, ssrt_valid));
+}

@@ -580,8 +580,68 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         );
         let exp_z = 180.5 + (idx as f32) * 12.25;
         let exp_age = 6.5 + (idx as f32) * 0.25;
-        assert!((g[1] - exp_z).abs() < 0.01, "ao_meta z case {idx}: got {}", g[1]);
-        assert!((g[2] - exp_age).abs() < 0.07, "ao_meta age case {idx}: got {}", g[2]);
+        assert!((g[1] - exp_z).abs() < 0.25, "ao_meta f16 z case {idx}: got {}, exp {exp_z}", g[1]);
+        assert!((g[2] - exp_age).abs() <= 0.30, "ao_meta 0.5-step age case {idx}: got {}, exp {exp_age}", g[2]);
+    }
+}
+
+#[test]
+fn probe_ao_meta_full_and_ssrt_depth_hit() {
+    let runner = GpuParityRunner::new().expect("wgpu parity runner");
+    // Input vec4 = (lin_z, pixel_age, ssrt_vis, ssrt_sss_depth)
+    let inputs: Vec<Vec4f> = [
+        [0.0, 0.0, 1.0, 0.0],     // 0: sky sentinel
+        [14.25, 1.0, 0.0, -1.0],  // 1: blocked SSRT (sss_blocked = -1.0)
+        [128.0, 10.5, 0.5, 0.65], // 2: mid-range partial vis + thin foliage SSS
+        [240.0, 15.5, 0.0, 2.40], // 3: far foliage crown
+        [450.0, 4.0, 1.0, 0.0],   // 4: sunlit far terrain
+        [85.5, 7.5, 0.77, -1.0],  // 5: blocked with partial temporal vis
+    ]
+    .into_iter()
+    .map(|v| Vec4f { v })
+    .collect();
+    let shared = load_shared_wgsl(&["constants.wgsl", "math.wgsl", "noise.wgsl", "space.wgsl"]);
+    let wgsl = format!(
+        r#"{shared}
+@group(0) @binding(0) var<storage, read> in_buf: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> out_buf: array<vec4<f32>>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if i >= arrayLength(&in_buf) {{ return; }}
+    let x = in_buf[i];
+    let u = unpack_ao_meta_full(pack_ao_meta_full(x.x, x.y, x.z, x.w));
+    // Pack 5 reversed-Z ssrt_depth_hit test outcomes into bitmask on lane 0
+    if (i == 0u) {{
+        var mask = 0.0;
+        if (!ssrt_depth_hit(0.0, 0.01, 200.0, 1e6, 10.0)) {{ mask += 1.0; }}       // sky never hits
+        if (ssrt_depth_hit(0.02, 0.01, 200.0, 192.0, 10.0)) {{ mask += 2.0; }}    // closer surface within 2*z_tol
+        if (!ssrt_depth_hit(0.05, 0.01, 200.0, 175.0, 10.0)) {{ mask += 4.0; }}   // dz=25 >= 20 rejected
+        if (!ssrt_depth_hit(0.005, 0.01, 200.0, 220.0, 10.0)) {{ mask += 8.0; }}  // farther surface never hits
+        if (!ssrt_depth_hit(0.02, 0.01, 190.0, 195.0, 10.0)) {{ mask += 16.0; }}  // dz <= 0 rejected
+        out_buf[i] = vec4<f32>(u.x, u.y, u.z, mask);
+    }} else {{
+        out_buf[i] = u;
+    }}
+}}"#
+    );
+    let out = runner.run_wgsl(&wgsl, &inputs).expect("WGSL ao_meta_full + ssrt_depth_hit probe");
+    // Lane 0: sky sentinel + 5/5 bitmask (31.0)
+    assert_eq!(out[0].v[0], 0.0, "sky lin_z must roundtrip to exact 0.0");
+    assert_eq!(out[0].v[1], 0.0, "sky age must roundtrip to 0.0");
+    assert!((out[0].v[3] - 31.0).abs() < 1e-4, "ssrt_depth_hit bitmask expected 31, got {}", out[0].v[3]);
+    for idx in 1..inputs.len() {
+        let inp = inputs[idx].v;
+        let g = out[idx].v;
+        let z_tol = (inp[0] * 0.002).max(0.05);
+        assert!((g[0] - inp[0]).abs() <= z_tol, "case {idx} lin_z: got {}, exp {}", g[0], inp[0]);
+        assert!((g[1] - inp[1]).abs() <= 0.30, "case {idx} age: got {}, exp {}", g[1], inp[1]);
+        assert!((g[2] - inp[2]).abs() <= 0.02, "case {idx} ssrt_vis: got {}, exp {}", g[2], inp[2]);
+        if inp[3] < 0.0 {
+            assert_eq!(g[3], -1.0, "case {idx} sss_blocked must roundtrip to exact -1.0");
+        } else {
+            assert!((g[3] - inp[3]).abs() <= 0.04, "case {idx} ssrt_sss: got {}, exp {}", g[3], inp[3]);
+        }
     }
 }
 

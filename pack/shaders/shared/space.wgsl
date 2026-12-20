@@ -242,18 +242,55 @@ fn unpack_surface_data(data: f32) -> SurfaceMeta {
     return SurfaceMeta(vec2<f32>(blk_l, sky_l), ssr_w, is_met, f0_v);
 }
 
-// Capability-free 24+8 bit packing for ao_meta (r32uint): 24-bit lin_z (1/256 block precision
-// up to 65535 blocks) + 8-bit pixel_age (1/16 frame precision up to 15.9375 frames).
+// 32-bit packing for ao_meta (r32uint) without adding an extra [[resource]] (16/16 limit):
+//   bits  0..15 (16b): f16 linear depth (0..65504 blocks; 0.0 == exact 0u for sky)
+//   bits 16..20 ( 5b): pixel_age in 0.5-frame steps (0.0..15.5 frames, matches RT GI & GTAO)
+//   bits 21..25 ( 5b): ssrt_vis (0.0..1.0 in 1/31 steps)
+//   bits 26..31 ( 6b): ssrt_sss_depth (0u = sss_blocked (-1.0); 1u..63u = 0.0..4.0 blocks)
+fn pack_ao_meta_full(lin_z: f32, pixel_age: f32, ssrt_vis: f32, ssrt_sss_depth: f32) -> u32 {
+    let z_f16 = pack2x16float(vec2<f32>(clamp(lin_z, 0.0, 65504.0), 0.0)) & 0xffffu;
+    let age_q = clamp(u32(round(clamp(pixel_age, 0.0, 15.5) * 2.0)), 0u, 31u);
+    let vis_q = clamp(u32(round(clamp01(ssrt_vis) * 31.0)), 0u, 31u);
+    var sss_q = 0u;
+    if (ssrt_sss_depth >= 0.0) {
+        sss_q = 1u + clamp(u32(round(clamp(ssrt_sss_depth, 0.0, 4.0) * (62.0 / 4.0))), 0u, 62u);
+    }
+    return z_f16 | (age_q << 16u) | (vis_q << 21u) | (sss_q << 26u);
+}
+
 fn pack_ao_meta(lin_z: f32, pixel_age: f32) -> u32 {
-    let z_q = clamp(u32(round(clamp(lin_z, 0.0, 65535.0) * 256.0)), 0u, 0x00ffffffu);
-    let age_q = clamp(u32(round(clamp(pixel_age, 0.0, 15.9375) * 16.0)), 0u, 255u);
-    return z_q | (age_q << 24u);
+    return pack_ao_meta_full(lin_z, pixel_age, 1.0, 0.0);
+}
+
+// Returns vec4(lin_z, pixel_age, ssrt_vis, ssrt_sss_depth) where ssrt_sss_depth < 0.0 means blocked.
+fn unpack_ao_meta_full(packed: u32) -> vec4<f32> {
+    let lin_z = unpack2x16float(packed & 0xffffu).x;
+    let age = f32((packed >> 16u) & 31u) * 0.5;
+    let vis = f32((packed >> 21u) & 31u) * (1.0 / 31.0);
+    let sss_q = (packed >> 26u) & 63u;
+    let sss_d = select(f32(sss_q - 1u) * (4.0 / 62.0), -1.0, sss_q == 0u);
+    return vec4<f32>(lin_z, age, vis, sss_d);
 }
 
 fn unpack_ao_meta(packed: u32) -> vec2<f32> {
-    let lin_z = f32(packed & 0x00ffffffu) * (1.0 / 256.0);
-    let age = f32((packed >> 24u) & 255u) * (1.0 / 16.0);
-    return vec2<f32>(lin_z, age);
+    return unpack_ao_meta_full(packed).xy;
+}
+
+// Reversed-Z SSRT depth-buffer hit test (1:1 with Photon ssrt.glsl:83-84:
+//   abs(z_tolerance - (z_ray - z_sample)) < z_tolerance <=> 0 < z_ray - z_sample < 2*z_tolerance).
+// In Horizon reversed-Z, sample_depth == 0.0 is sky and sample_depth > ray_depth means surface is closer.
+fn ssrt_depth_hit(
+    sample_depth: f32,
+    ray_depth: f32,
+    z_ray: f32,
+    z_sample: f32,
+    z_tolerance: f32
+) -> bool {
+    let dz = z_ray - z_sample;
+    return sample_depth > 0.0
+        && sample_depth > ray_depth
+        && dz > 0.0
+        && dz < 2.0 * z_tolerance;
 }
 
 // Reversed-Z linear view-space depth (positive blocks into scene)

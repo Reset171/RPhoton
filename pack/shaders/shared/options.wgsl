@@ -1,5 +1,5 @@
-// RPhoton option overrides (121 WGSL override constants + 1 manifest-only shadow.entities_option
-// = 122 options bound from horizon-shaders.toml, under Shader API 0.2's 128-option ceiling)
+// RPhoton option overrides (122 WGSL override constants + 1 manifest-only shadow.entities_option
+// = 123 options bound from horizon-shaders.toml, under Shader API 0.2's 128-option ceiling)
 // + exact Photon default constants and profile-aware resolution helpers.
 
 // Profile (0=Low, 1=Medium, 2=High, 3=Ultra)
@@ -28,6 +28,7 @@ override sun_path_rotation: i32 = -35;
 override shadow_pcf: bool = true;
 override shadow_color_opt: u32 = 0u; // 0=Profile, 1=Off, 2=On
 override shadow_vps_opt: u32 = 0u;   // 0=Profile, 1=Off, 2=On
+override shadow_ssrt_opt: u32 = 0u;  // 0=Profile, 1=Off, 2=On
 override shadow_penumbra_scale: f32 = 1.0;
 const PIXELATED_SHADOWS: bool = false;
 override sss_sheen: bool = true;
@@ -194,6 +195,10 @@ fn opt_shadow_color() -> bool {
 
 fn opt_shadow_vps() -> bool {
     return resolve_profile_bool(shadow_vps_opt, profile >= PROFILE_MEDIUM);
+}
+
+fn opt_shadow_ssrt() -> bool {
+    return shadows && resolve_profile_bool(shadow_ssrt_opt, profile >= PROFILE_HIGH);
 }
 
 fn opt_environment_reflections() -> bool {
