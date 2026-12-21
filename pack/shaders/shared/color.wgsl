@@ -190,3 +190,8 @@ fn get_blocklight_falloff(
     falloff *= smoothstep(0.0, 0.125, blocklight);
     return falloff;
 }
+
+// Undo per-emitter vanilla light-level compensation encoded in [[lights]] for direct RT emitters.
+fn lpv_level_comp(level: f32) -> f32 {
+    return min(exp((1.0 / 3.0) * (14.0 - level)), 10.0);
+}

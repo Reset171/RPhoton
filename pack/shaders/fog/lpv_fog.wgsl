@@ -81,7 +81,7 @@ fn lpv_eval_one_light_709(cell_start: u32, idx: u32, scene_pos: vec3<f32>) -> ve
     let dist = sqrt(max(d2, EPS));
     let lin = clamp01(1.0 - dist / rl.level);
     let att = (lin * lin) / (1.0 + 0.06 * d2);
-    return max0_3(rl.color) * att;
+    return (max0_3(rl.color) / lpv_level_comp(rl.level)) * att;
 }
 
 fn lpv_fog_sample_rt_lights(scene_pos: vec3<f32>, step_hash: u32) -> vec3<f32> {

@@ -311,7 +311,7 @@ fn draw_crepuscular_rays(
     let tm = frame_state_buf[FS_TIME_MISC];
     var lcol = SUNLIGHT_COLOR * atmosphere_transmittance(ldir.y, PLANET_RADIUS);
     lcol = atmosphere_post_processing(lcol, tm.w, frame.rain, atmosphere_sat_boost);
-    lcol *= select(sun_color, moon_color, frame.day_time > 0.5);
+    lcol *= select(sun_color, moon_color, is_night_light(frame.light_direction, frame.sun_direction));
 
     let step_transmitted_fraction = (vec3<f32>(1.0) - step_transmittance) / max(step_optical_depth, vec3<f32>(EPS));
     let LoV = dot(ray_dir_world, ldir);

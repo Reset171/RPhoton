@@ -124,7 +124,7 @@ fn eval_water_caustics_at(world_pos: vec3<f32>, water_ray_dist: f32) -> f32 {
     }
     // Exact Photon shadow.fsh:148 (0.25 * sqrt(new_area / old_area)) with soft 4-tap PCF peak roll-off
     let raw_c = 0.25 * inverseSqrt(old_area / new_area);
-    return clamp(0.28 + 0.72 * min(raw_c, 2.4), 0.28, 2.1);
+    return clamp(raw_c, 0.01, 4.0);
 }
 
 // Convert Horizon linear BT.709 shadow_color into Photon Rec. 2020 transmittance
@@ -321,7 +321,7 @@ fn get_filtered_shadows(
     // Single written trace_step call (Vulkan RT traversal efficiency rule) shared by Full & Contact RT shadows
     let xz_dist = max(abs(scene_pos_in.x), abs(scene_pos_in.z));
     let in_rt_range = rt_mode != RT_SHADOW_OFF && frame.ray_distance > 1.0 && xz_dist < frame.ray_distance;
-    let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+    let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
     let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
     let cone_rad = select(0.0, light_rad * rt_shadow_softness, frame.dimension == 0);
     var cone_dir = rt_sun_cone_dir(frame.light_direction, cone_rad, dither_2d);

@@ -92,8 +92,13 @@ fn entity(input: EntityInput) -> Surface {
         albedo_srgb = mix(albedo_srgb, ov_srgb, clamp01(input.overlay.a));
     }
 
+    let is_particle = input.kind == 4u;
+
+    // 1:1 with Photon gbuffers_all_solid.vsh:134-139:
+    // Full block-light entity layers (burning entity flames, fireballs) use MAT_LIGHT_FIRE
+    // even when the parent entity carries its own [[entity_materials]] ID (e.g. zombie = 15).
     var mat_id = input.entity_material;
-    if (mat_id == 0u && input.full_light && input.light.x > 0.99) {
+    if (!is_particle && input.light.x > 0.99) {
         mat_id = MAT_LIGHT_FIRE;
     }
 
@@ -108,14 +113,12 @@ fn entity(input: EntityInput) -> Surface {
         hardcoded_sss
     );
 
-    // Emissive full-light layers (spider/enderman eyes, warden glow)
+    // Emissive full-light layers fallback (when hardcoded_emission is off)
     if (input.full_light && mat_id == 0u && max_of3(mat.emission) < EPS) {
         mat.emission = 0.65 * sqrt(max0_3(mat.albedo));
     }
 
     let light_levels = clamp01_2(input.light);
-
-    let is_particle = input.kind == 4u;
 
     var hist = EntityHistory(1.0, 0.0, normal, vec3<f32>(0.0), 1.0, 0.0, false);
     if (!input.translucent && !is_particle) {
@@ -183,7 +186,7 @@ fn entity(input: EntityInput) -> Surface {
     color += hist.indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
     if (frame.dimension != -1 && !is_particle) {
-        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
         let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;

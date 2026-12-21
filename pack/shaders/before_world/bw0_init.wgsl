@@ -96,11 +96,19 @@ fn compute(input: ComputeInput) {
             bs.temperature_norm = smooth_biome_scalar(pc.x, bs_raw.temperature_norm, dt, 1000.0, 1000.0);
             bs.humidity_norm = smooth_biome_scalar(pc.y, bs_raw.humidity_norm, dt, 1000.0, 1000.0);
         }
+        // Track Photon wetness with exact OptiFine/Iris half-lives:
+        // wetnessHalflife = 70.0 (7.0s rising), drynessHalflife = 300.0 (30.0s falling).
+        // Snaps immediately to frame.rain on load/reset/teleport (matching Iris SmoothedFloat).
+        var wetness_eff = frame.rain;
+        if (can_smooth) {
+            let prev_wet = frame_state_buf[FS_WEATHER_STATE].w;
+            wetness_eff = smooth_biome_scalar(prev_wet, frame.rain, frame.delta_time, 7.0, 30.0);
+        }
         let w = compute_weather(
             ts.world_age,
             ts.sunrise,
             ts.midnight,
-            frame.wetness,
+            wetness_eff,
             bs.temperature_norm,
             bs.humidity_norm,
             random_weather_variation,
@@ -143,7 +151,7 @@ fn compute(input: ComputeInput) {
                 moon_i,
                 atmosphere_sat_boost
             );
-            rainbow_amount = get_rainbow_amount(frame.wetness, w.humidity, frame.rain);
+            rainbow_amount = get_rainbow_amount(wetness_eff, w.humidity, frame.rain);
             aurora_bot = get_aurora_color_bot(frame.day_count);
             aurora_top = get_aurora_color_top(frame.day_count);
             aurora_amount = get_aurora_amount(frame.sun_direction.y, frame.day_count, bs.may_snow);
@@ -174,7 +182,7 @@ fn compute(input: ComputeInput) {
 
         frame_state_buf[FS_TIME_WEIGHTS] = vec4<f32>(ts.sunrise, ts.noon, ts.sunset, ts.midnight);
         frame_state_buf[FS_TIME_MISC] = vec4<f32>(ts.world_age, ts.day_factor, ts.blue_hour, ts.atmosphere_sat_boost_amount);
-        frame_state_buf[FS_WEATHER_STATE] = vec4<f32>(w.temperature, w.humidity, w.wind, frame.wetness);
+        frame_state_buf[FS_WEATHER_STATE] = vec4<f32>(w.temperature, w.humidity, w.wind, wetness_eff);
         frame_state_buf[FS_BIOME_W0] = vec4<f32>(bs.temperate, bs.arid, bs.snowy, bs.taiga);
         frame_state_buf[FS_BIOME_W1] = vec4<f32>(bs.jungle, bs.swamp, bs.cave, bs.pale_garden);
         frame_state_buf[FS_BIOME_MISC] = vec4<f32>(bs.may_rain, bs.may_snow, bs.desert_sandstorm, moon_br);

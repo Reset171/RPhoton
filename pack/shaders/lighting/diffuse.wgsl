@@ -151,26 +151,28 @@ fn get_block_lighting(
     }
 
     // Tier 1: Horizon [[lights]] 3D grid + [[particle_lights]] / held dynamic colored light
-    // Calibrated 1:1 against Photon LPV (blocklight.glsl:34-40: 1.25 * BLOCKLIGHT_I * ao)
+    // Calibrated against Photon 3D LPV floodfill with per-level compensation in [[lights]].
     let grid_sample = block_light_color(scene_pos + flat_normal * 0.5);
     let grid_working = rec709_to_working(max0_3(grid_sample.rgb));
     let dyn_working = rec709_to_working(max0_3(colored_light_in));
+    let grid_weight = smoothstep(0.0, 0.06, grid_sample.a);
 
     var lpv_blocklight = vec3<f32>(0.0);
-    if (grid_sample.a > EPS) {
-        let lum = max(dot(grid_working, LUMINANCE_REC2020), EPS);
-        let chroma = grid_working / lum;
-        // Preserve Photon LPV energy & AO falloff (avoiding 3x over-brightening vs vanilla warm blocklight)
-        let lpv_energy = bl_falloff * ao * directional_lighting * (1.85 * blocklight_i);
-        lpv_blocklight = chroma * lpv_energy * clamp01(grid_sample.a * 1.8);
+    if (grid_weight > EPS) {
+        let occ = smoothstep(0.0, 0.125, light_levels.x);
+        let density_boost = 1.0 + 0.45 * clamp01(grid_sample.a);
+        let lpv_decay = 7.0 * density_boost * exp(-5.0 * (1.0 - light_levels.x)) * occ;
+        lpv_blocklight = grid_working * (lpv_decay * ao * directional_lighting * blocklight_i);
     }
 
     // Tier 2 (Custom RT Block Lights / Ultra + hardware RT): hardware-accelerated occlusion against solid walls.
     // Skip pixels with zero vanilla blocklight (outside emitter reach or behind opaque walls).
+    var rt_used = false;
     if (rt_is_active() && opt_rt_block_lights() && light_levels.x > 0.002 && ray_light_count() > 0u) {
         let cell_range = ray_lights_near(scene_pos);
         let count = min(cell_range.y, 12u);
         if (count > 0u) {
+            rt_used = true;
             var rt_accum_709 = vec3<f32>(0.0);
             var traced: u32 = 0u;
             let origin = scene_pos + flat_normal * 0.03;
@@ -205,7 +207,7 @@ fn get_block_lighting(
                 traced = traced + 1u;
                 let reach = rt_ray_block_entry(origin, dir, rl.position) - 0.01;
                 if (reach <= 0.0 || !trace_any(origin, dir, reach)) {
-                    rt_accum_709 += max0_3(rl.color) * weight;
+                    rt_accum_709 += (max0_3(rl.color) / lpv_level_comp(rl.level)) * weight;
                 }
             }
             let rt_accum = rec709_to_working(rt_accum_709) * (4.5 * blocklight_i);
@@ -214,14 +216,13 @@ fn get_block_lighting(
         }
     }
 
+    // Keep linear mc_blocklight fallback only where neither the [[lights]] grid nor RT covered the cell
+    // (e.g. modded lamps absent from [[lights]]) so colored lamps stay saturated without orange bleed.
+    lpv_blocklight = mix(mc_blocklight, lpv_blocklight, max(grid_weight, select(0.0, 1.0, rt_used)));
+
     if (handheld_lighting && max_of3(dyn_working) > EPS) {
         lpv_blocklight += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting);
     }
-
-    // Linear vanilla lightmap fallback (Photon COLORED_LIGHTS_VANILLA_LIGHTMAP_CONTRIBUTION_FALLOFF_LINEAR)
-    // avoids I² blowout/darkness on light blocks absent from [[lights]] (e.g. modded lamps).
-    let vanilla_contrib = exp2(-4.0 * dot(lpv_blocklight, LUMINANCE_REC2020));
-    lpv_blocklight += mc_blocklight * vanilla_contrib;
 
     let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;

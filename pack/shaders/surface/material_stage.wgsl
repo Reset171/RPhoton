@@ -317,7 +317,7 @@ fn shade_translucent_material(input: MaterialInput, portal_lod: f32) -> Surface 
     ) * frag_alpha;
 
     if (frame.dimension != -1) {
-        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
         let spec_hl = eval_specular_highlight_raw(
@@ -579,13 +579,14 @@ fn material(input: MaterialInput) -> Surface {
     // Rain puddles on solid upward-facing Overworld terrain
     if (frame.dimension == 0 && !input.translucent) {
         let may_rain = frame_state_buf[FS_BIOME_MISC].x;
+        let wetness_eff = frame_state_buf[FS_WEATHER_STATE].w;
         let _puddle = apply_rain_puddles(
             world_pos,
             scene_pos,
             flat_normal,
             light_levels,
             input.material,
-            frame.wetness,
+            wetness_eff,
             frame.rain,
             may_rain,
             frame.time,
@@ -642,7 +643,7 @@ fn material(input: MaterialInput) -> Surface {
 
     // Specular highlight
     if (frame.dimension != -1) {
-        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
         let light_col = frame_state_buf[FS_LIGHT_DIRECT].rgb;

@@ -227,7 +227,7 @@ fn get_overworld_light_color(
     let sun_col = get_sun_exposure(sun_dir.y, time_sunrise, time_sunset, sun_i_val)
                 * get_sun_tint(sun_dir.y, time_sunrise, time_sunset);
     let moon_col = get_moon_exposure(sun_dir.y, moon_phase_br, moon_i_val) * get_moon_tint();
-    let is_night = step(0.5, day_time);
+    let is_night = select(0.0, 1.0, dot(light_dir, sun_dir) < 0.0);
     lc *= mix(sun_col, moon_col, is_night);
     lc *= clamp01(rcp(0.02) * light_dir.y);
     lc *= 1.0 - 0.25 * pulse(abs(light_dir.y), 0.15, 0.11);

@@ -130,7 +130,7 @@ fn rt_eval_hit_colored_emitters(scene_pos: vec3<f32>, hit_normal: vec3<f32>, dir
         let facing = facing_unnorm * inv_dist;
         let ndl = facing * 0.75 + 0.25;
         let att = sqr(clamp01(1.0 - dist / rl.level)) / (1.0 + 0.35 * dist_sq);
-        acc_709 += max0_3(rl.color) * (att * ndl);
+        acc_709 += (max0_3(rl.color) / lpv_level_comp(rl.level)) * (att * ndl);
     }
     return rec709_to_working(acc_709) * (3.8 * blocklight_i * dir_lighting);
 }
@@ -182,7 +182,7 @@ fn rt_eval_hit_radiance(
     if (use_colored_lights && hit_light.x > 0.01) {
         let colored = rt_eval_hit_colored_emitters(hit.position, hit.normal, dir_lighting)
             * smoothstep(0.0, 0.125, hit_light.x);
-        let vanilla_contrib = exp2(-4.0 * dot(colored, LUMINANCE_REC2020));
+        let vanilla_contrib = exp2(-4.0 * max_of3(colored));
         block_l = colored + block_l * vanilla_contrib;
     }
     lighting += block_l;
@@ -305,7 +305,7 @@ fn rt_eval_water_hit(
         let LoV = dot(frame.light_direction, -ray_dir);
         let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
         let LoH = LoV * half_norm + half_norm;
-        let is_night = frame.dimension == 0 && frame.day_time >= 0.5;
+        let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;
         water_lit += body_col * light_col * (vis * pow4(sky_vis) * (0.18 + 0.25 * NoL));

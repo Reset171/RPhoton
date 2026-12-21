@@ -34,6 +34,10 @@ struct Weather {
     wind: f32,        // [0, 1]
 };
 
+fn is_night_light(light_dir: vec3<f32>, sun_dir: vec3<f32>) -> bool {
+    return dot(light_dir, sun_dir) < 0.0;
+}
+
 // Pure time-of-day calculation (1:1 with Photon shaders.properties lines 530-578)
 fn compute_time_state(sun_dir: vec3<f32>, day_count: u32, day_time: f32) -> TimeState {
     let sy = sun_dir.y;

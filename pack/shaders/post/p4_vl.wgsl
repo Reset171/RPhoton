@@ -257,7 +257,7 @@ fn raymarch_water_fog_vl(
                 let depth0 = textureLoad(shadow_map_translucent, st, 0);
                 let depth1 = textureLoad(shadow_map, st, 0);
                 sh_vis = step(sz, depth1);
-                dist_traveled = abs(depth0 - sz) * depth_span;
+                dist_traveled = 0.5 * abs(depth0 - sz) * depth_span;
                 dist_sky = min(dist_traveled * max0(frame.light_direction.y), dist_sky);
             }
         }

@@ -977,136 +977,172 @@ id = 97
 blocks = ["tinted_glass"]
 
 # ------------------------------------------------------------------
-#   Colored Block Lights (1:1 Photon LPV light_colors.glsl, gamma)
+#   Colored Block Lights (1:1 Photon LPV light_colors.glsl, gamma,
+#   compensated for vanilla light level L relative to L=14)
 # ------------------------------------------------------------------
 
 [[lights]]
-color = [1.0965, 1.0966, 1.0965]
+color = [1.0333, 1.0333, 1.0333]
 blocks = ["sea_lantern"]
 
 [[lights]]
-color = [0.9367, 0.9368, 0.9367]
-blocks = ["end_rod"]
-
-[[lights]]
-color = [0.6233, 0.6234, 0.6234]
-blocks = ["glow_lichen"]
-
-[[lights]]
-color = [1.2275, 0.9728, 0.8200]
+color = [1.2564, 0.8061, 0.5667]
 blocks = ["glowstone", "lantern", "redstone_lamp", "creaking_heart"]
 
 [[lights]]
-color = [1.0768, 0.8647, 0.7420]
-blocks = ["torch", "wall_torch", "campfire", "furnace", "smoker", "blast_furnace", "torchflower", "potted_torchflower", "trial_spawner"]
-
-[[lights]]
-color = [1.0087, 0.8100, 0.6950]
-blocks = ["cave_vines", "cave_vines_plant"]
-
-[[lights]]
-color = [1.0431, 0.5603, 0.5143]
-blocks = ["redstone_torch", "redstone_wall_torch", "redstone_ore", "deepslate_redstone_ore", "repeater", "comparator", "powered_rail", "activator_rail", "detector_rail"]
-
-[[lights]]
-color = [1.0834, 0.7522, 0.5382]
-blocks = ["lava", "lava_cauldron"]
-
-[[lights]]
-color = [1.1339, 0.8343, 0.5647]
-blocks = ["fire", "magma_block", "shroomlight"]
-
-[[lights]]
-color = [0.9159, 0.7593, 0.5198]
-blocks = ["brewing_stand"]
-
-[[lights]]
-color = [1.1808, 0.9482, 0.8136]
+color = [1.1657, 0.7668, 0.5603]
 blocks = ["jack_o_lantern"]
 
 [[lights]]
-color = [0.7072, 0.8821, 0.9454]
-blocks = ["soul_fire", "soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire"]
+color = [0.9695, 0.6377, 0.4660]
+blocks = ["campfire"]
 
 [[lights]]
-color = [0.8574, 1.0694, 1.1462]
+color = [0.5852, 0.9799, 1.1269]
 blocks = ["beacon"]
 
 [[lights]]
-color = [0.7164, 0.8065, 0.7639]
-blocks = ["sculk", "sculk_vein", "sculk_catalyst", "sculk_shrieker", "sculk_sensor"]
+color = [0.9516, 0.4715, 0.2173]
+blocks = ["lava", "lava_cauldron"]
 
 [[lights]]
-color = [0.5581, 0.6283, 0.5951]
-blocks = ["end_portal_frame"]
+color = [1.0526, 0.5871, 0.2290]
+blocks = ["fire", "shroomlight"]
 
 [[lights]]
-color = [0.7772, 0.4114, 0.7926]
-blocks = ["spawner", "dragon_head", "dragon_wall_head", "crying_obsidian"]
-
-[[lights]]
-color = [0.5629, 0.6288, 0.5213]
-blocks = ["sea_pickle"]
-
-[[lights]]
-color = [0.9310, 0.7133, 0.6061]
-blocks = ["crimson_fungus", "warped_fungus", "potted_crimson_fungus", "potted_warped_fungus"]
-
-[[lights]]
-color = [1.0768, 0.8647, 0.7420]
-blocks = ["*candle", "*candle_cake"]
-
-[[lights]]
-color = [1.0642, 0.8955, 0.7386]
+color = [0.9535, 0.6861, 0.4594]
 blocks = ["ochre_froglight"]
 
 [[lights]]
-color = [0.9551, 1.0054, 0.8074]
+color = [0.7802, 0.8680, 0.5510]
 blocks = ["verdant_froglight"]
 
 [[lights]]
-color = [0.9887, 0.8137, 1.0163]
+color = [0.8250, 0.5645, 0.8828]
 blocks = ["pearlescent_froglight"]
 
 [[lights]]
-color = [0.7388, 0.3911, 0.7534]
+color = [0.4819, 0.7126, 0.6122]
+blocks = ["*copper_lantern"]
+
+[[lights]]
+color = [0.9695, 0.6377, 0.4660]
+blocks = ["copper_bulb", "waxed_copper_bulb"]
+
+[[lights]]
+color = [1.1281, 0.7420, 0.5422]
+blocks = ["torch", "wall_torch", "torchflower", "potted_torchflower", "trial_spawner", "cave_vines", "cave_vines_plant"]
+
+[[lights]]
+color = [0.8774, 0.8774, 0.8774]
+blocks = ["end_rod"]
+
+[[lights]]
+color = [0.5608, 0.8292, 0.7123]
+blocks = ["copper_torch", "copper_wall_torch"]
+
+[[lights]]
+color = [1.3127, 0.8634, 0.6309]
+blocks = ["furnace", "smoker", "blast_furnace"]
+
+[[lights]]
+color = [1.5274, 1.0047, 0.7342]
+blocks = ["exposed_copper_bulb", "waxed_exposed_copper_bulb"]
+
+[[lights]]
+color = [1.7732, 0.3860, 1.9764]
+blocks = ["nether_portal"]
+
+[[lights]]
+color = [0.8493, 1.4221, 1.6354]
+blocks = ["soul_fire", "soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire"]
+
+[[lights]]
+color = [1.0113, 0.2202, 1.1272]
+blocks = ["crying_obsidian", "spawner", "dragon_head", "dragon_wall_head"]
+
+[[lights]]
+color = [2.1010, 0.5420, 0.5327]
+blocks = ["redstone_ore", "deepslate_redstone_ore"]
+
+[[lights]]
+color = [2.4064, 1.5828, 1.1566]
+blocks = ["*candle", "*candle_cake"]
+
+[[lights]]
+color = [0.6677, 0.8421, 0.5738]
+blocks = ["sea_pickle"]
+
+[[lights]]
+color = [2.8000, 1.8417, 1.3459]
+blocks = ["weathered_copper_bulb", "waxed_weathered_copper_bulb"]
+
+[[lights]]
+color = [2.8051, 0.7236, 0.7113]
+blocks = ["redstone_torch", "redstone_wall_torch", "repeater", "comparator", "powered_rail", "activator_rail", "detector_rail"]
+
+[[lights]]
+color = [1.1068, 1.1068, 1.1068]
+blocks = ["glow_lichen"]
+
+[[lights]]
+color = [1.4196, 0.3091, 1.5823]
 blocks = ["enchanting_table"]
 
 [[lights]]
-color = [0.8446, 0.6951, 0.8682]
-blocks = ["*amethyst_bud", "amethyst_cluster", "calibrated_sculk_sensor"]
+color = [1.4427, 1.8503, 1.6611]
+blocks = ["sculk", "sculk_vein", "sculk_catalyst", "sculk_shrieker", "sculk_sensor"]
 
 [[lights]]
-color = [0.9491, 0.5098, 0.4680]
+color = [1.9950, 1.3652, 2.1349]
+blocks = ["amethyst_cluster", "calibrated_sculk_sensor"]
+
+[[lights]]
+color = [1.9950, 1.3652, 2.1349]
+blocks = ["large_amethyst_bud"]
+
+[[lights]]
+color = [3.2129, 2.1133, 1.5443]
+blocks = ["oxidized_copper_bulb", "waxed_oxidized_copper_bulb"]
+
+[[lights]]
+color = [3.4884, 1.9457, 0.7590]
+blocks = ["magma_block"]
+
+[[lights]]
+color = [1.9950, 1.3652, 2.1349]
+blocks = ["medium_amethyst_bud"]
+
+[[lights]]
+color = [1.9950, 1.3652, 2.1349]
+blocks = ["small_amethyst_bud"]
+
+[[lights]]
+color = [2.3246, 1.6325, 0.6824]
+blocks = ["brewing_stand"]
+
+[[lights]]
+color = [0.8360, 0.5024, 0.3600]
+blocks = ["crimson_fungus", "warped_fungus", "potted_crimson_fungus", "potted_warped_fungus"]
+
+[[lights]]
+color = [0.3074, 0.3943, 0.3540]
+blocks = ["end_portal_frame"]
+
+[[lights]]
+color = [0.8154, 0.2104, 0.2068]
 blocks = ["redstone_block"]
 
 [[lights]]
-color = [0.8721, 0.6681, 0.5678]
+color = [0.7335, 0.4408, 0.3158]
 blocks = ["open_eyeblossom"]
-
-[[lights]]
-color = [0.7621, 0.9117, 0.8444]
-blocks = ["copper_torch", "copper_wall_torch", "*copper_lantern"]
-
-[[lights]]
-color = [1.0768, 0.8647, 0.7420]
-blocks = ["*copper_bulb"]
-
-[[lights]]
-color = [1.1101, 0.5877, 1.1321]
-blocks = ["nether_portal"]
 
 # --------------------
 #   Particle Lights
 # --------------------
 # Static block emitters (torches, lanterns, campfires, lava, end rods) are already handled by
 # [[lights]] (block_light_color + ray_lights_near with full wall/roof occlusion). Keep only
-# free-flying luminous particles here so indoor torch flames never bleed through roofs/walls.
-
-[[particle_lights]]
-particles = ["glow"]
-color = [0.45, 0.95, 0.85]
-reach = 3.0
+# firefly here (original Photon does not cast dynamic floor light from glow squid particles).
 
 [[particle_lights]]
 particles = ["firefly"]
