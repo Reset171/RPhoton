@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "rphotoncap.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "HiddenWindowMixin",
+    "CameraLockMixin",
+    "AutoCaptureMixin",
+    "DeterministicFrameMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

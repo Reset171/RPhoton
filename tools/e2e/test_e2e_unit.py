@@ -149,6 +149,178 @@ class TestVisualDiff(unittest.TestCase):
             self.assertTrue((od / "report.md").is_file())
             self.assertTrue((od / "report.json").is_file())
 
+    def test_benign_client_error_filter(self) -> None:
+        from tools.e2e.visual_diff import is_benign_client_error
+
+        self.assertTrue(
+            is_benign_client_error("[Services keys/ERROR]: Failed to request Minecraft Services public key")
+        )
+        self.assertFalse(is_benign_client_error("[Shader/ERROR]: WGSL validation failed in p3_ao.wgsl"))
+
+
+class TestJavaOracle(unittest.TestCase):
+    def test_capture_mod_manifests_and_sources_present(self) -> None:
+        import json
+
+        from tools.e2e.java_oracle import MOD_SRC_DIR, _mod_source_digest
+
+        fmod = json.loads((MOD_SRC_DIR / "fabric.mod.json").read_text(encoding="utf-8"))
+        mixins = json.loads((MOD_SRC_DIR / "rphotoncap.mixins.json").read_text(encoding="utf-8"))
+        self.assertEqual(fmod["id"], "rphoton_capture")
+        self.assertIn("rphotoncap.mixins.json", fmod["mixins"])
+        self.assertEqual(mixins["compatibilityLevel"], "JAVA_25")
+        pkg_rel = Path(*mixins["package"].split("."))
+        for cls in mixins["client"]:
+            self.assertTrue((MOD_SRC_DIR / "src" / pkg_rel / f"{cls}.java").is_file())
+        self.assertTrue((MOD_SRC_DIR / "src" / "rphotoncap" / "CaptureState.java").is_file())
+        self.assertEqual(len(_mod_source_digest(MOD_SRC_DIR)), 16)
+
+    def test_parse_java_major_and_infer_mc_dir(self) -> None:
+        from tools.e2e.java_oracle import _parse_java_major, infer_mc_dir
+
+        self.assertEqual(_parse_java_major('openjdk version "27.0.1" 2026-04-21'), 27)
+        self.assertEqual(_parse_java_major("javac 25.0.2"), 25)
+        self.assertEqual(_parse_java_major("invalid"), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mc"
+            (root / "versions" / "26.3-fabric0.20.1").mkdir(parents=True)
+            (root / "libraries" / "net").mkdir(parents=True)
+            inst = root / "instances" / "test-inst"
+            (inst / "versions").mkdir(parents=True)
+            (inst / "libraries").mkdir(parents=True)
+            self.assertEqual(infer_mc_dir(inst), root.resolve())
+
+
+class TestParityScenesAndReport(unittest.TestCase):
+    def test_builtin_50_scenes_valid_and_within_fill_limit(self) -> None:
+        from tools.e2e.parity_scenes import CATEGORIES, build_parity_poses
+
+        poses = build_parity_poses()
+        self.assertEqual(len(poses), 50)
+        names = [p["name"] for p in poses]
+        self.assertEqual(len(names), len(set(names)))
+        cats = {p["category"] for p in poses}
+        self.assertEqual(cats, set(CATEGORIES))
+
+        for p in poses:
+            self.assertEqual(len(p["pos"]), 3)
+            self.assertEqual(len(p["rot"]), 2)
+            self.assertIn(p["dimension"], ("overworld", "the_nether", "the_end"))
+            self.assertIn(p["weather"], ("clear", "rain", "thunder"))
+            self.assertIn(p["gamemode"], ("spectator", "creative"))
+            for cmd in list(p.get("setup", [])) + list(p.get("cleanup", [])):
+                parts = cmd.split()
+                if parts and parts[0] in ("fill", "fillbiome") and len(parts) >= 8:
+                    x1, y1, z1, x2, y2, z2 = (int(v) for v in parts[1:7])
+                    vol = (abs(x2 - x1) + 1) * (abs(y2 - y1) + 1) * (abs(z2 - z1) + 1)
+                    self.assertLessEqual(vol, 32768, f"{p['name']} exceeds fill limit: {cmd} ({vol})")
+
+    def test_filter_poses_by_category_and_regex(self) -> None:
+        from tools.e2e.parity_scenes import build_parity_poses, filter_poses
+
+        poses = build_parity_poses()
+        dims = filter_poses(poses, categories=["dimensions"])
+        self.assertEqual(len(dims), 4)
+        self.assertTrue(all(p["category"] == "dimensions" for p in dims))
+
+        nether = filter_poses(poses, categories=["dimensions"], name_regex="nether")
+        self.assertEqual(len(nether), 2)
+        with self.assertRaises(ValueError):
+            filter_poses(poses, categories=["nonexistent"])
+
+    def test_markdown_report_categories_and_worst_first(self) -> None:
+        from tools.e2e.visual_diff_report import format_markdown_report
+
+        def _entry(cat: str, passed: bool, ssim: float, de: float, max_de: float) -> dict:
+            return {
+                "category": cat,
+                "description": f"desc {cat}",
+                "passed": passed,
+                "failures": [] if passed else ["mean_de high"],
+                "hints": [],
+                "global": {"ssim": ssim, "de_mean": de, "de_median": de * 0.9},
+                "max_cell_de": max_de,
+                "max_cell_abs_dy": max_de * 0.8,
+                "worst_cell": {"row": 1, "col": 2, "dy_mean": 4.2},
+                "seams": {"horizontal_max_step": 1.0, "vertical_max_step": 0.5},
+                "visuals": {},
+            }
+
+        md = format_markdown_report(
+            "Test Suite",
+            {
+                "good_scene": _entry("sky", True, 0.95, 1.5, 2.5),
+                "bad_scene": _entry("water", False, 0.65, 8.0, 15.0),
+            },
+        )
+        self.assertIn("## Сводка по категориям", md)
+        self.assertIn("| `water` | 1 | 0 | 1 |", md)
+        self.assertIn("| `sky` | 1 | 1 | 0 |", md)
+        self.assertLess(md.index("`bad_scene`"), md.index("`good_scene`"))
+
+
+class TestDeterminismAndFlip(unittest.TestCase):
+    def test_flip_ldr_properties(self) -> None:
+        from tools.e2e.metrics import compute_flip_ldr
+
+        rng = np.random.default_rng(19)
+        base = rng.uniform(0.2, 0.8, size=(96, 96, 3)).astype(np.float32)
+        same = compute_flip_ldr(base, base)
+        self.assertLess(float(same.max()), 1e-5)
+
+        shifted = np.clip(base + np.array([0.25, -0.10, -0.15], dtype=np.float32), 0.0, 1.0)
+        broad_err = float(compute_flip_ldr(base, shifted).mean())
+        self.assertGreater(broad_err, 0.15)
+
+        noisy = base.copy()
+        noisy[48, 48] = [1.0, 0.0, 1.0]
+        pixel_err = float(compute_flip_ldr(base, noisy).mean())
+        self.assertLess(pixel_err, broad_err * 0.05)
+
+    def test_deterministic_frame_mixin_registered(self) -> None:
+        import json
+
+        from tools.e2e.java_oracle import MOD_SRC_DIR
+
+        mixins = json.loads((MOD_SRC_DIR / "rphotoncap.mixins.json").read_text(encoding="utf-8"))
+        self.assertIn("DeterministicFrameMixin", mixins["client"])
+        self.assertTrue(
+            (MOD_SRC_DIR / "src" / "rphotoncap" / "mixin" / "DeterministicFrameMixin.java").is_file()
+        )
+
+    def test_swamp_scene_clears_air_before_water(self) -> None:
+        from tools.e2e.parity_scenes import build_parity_poses
+
+        swamp = next(p for p in build_parity_poses() if p["name"] == "43_fog_swamp_morning")
+        setup = swamp["setup"]
+        air_idx = max(i for i, cmd in enumerate(setup) if cmd.endswith(" minecraft:air"))
+        water_idx = min(i for i, cmd in enumerate(setup) if cmd.endswith(" minecraft:water"))
+        self.assertLess(air_idx, water_idx)
+
+    def test_html_report_and_annotated_contact_sheet(self) -> None:
+        from tools.e2e.visual_diff import analyze_pair
+        from tools.e2e.visual_diff_html import write_html_report
+
+        rng = np.random.default_rng(5)
+        ref = rng.integers(40, 210, size=(96, 128, 3), dtype=np.uint8)
+        cand = np.clip(ref.astype(np.int16) + 12, 0, 255).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            p1, p2 = Path(tmp) / "ref.png", Path(tmp) / "cand.png"
+            out = Path(tmp) / "out"
+            Image.fromarray(ref).save(p1)
+            Image.fromarray(cand).save(p2)
+            rep = analyze_pair(p1, p2, out_dir=out, name="demo_scene", category="sky")
+            self.assertIn("flip_mean", rep["global"])
+            self.assertIn("outlier_area_pct", rep["global"])
+            with Image.open(rep["visuals"]["contact_sheet"]) as sheet:
+                # Summary footer bar (+36px) makes height strictly larger than 2x panel height.
+                self.assertEqual(sheet.height, 96 * 2 + 36)
+            html_path = write_html_report("Demo", {"demo_scene": rep}, out / "report.html")
+            txt = html_path.read_text(encoding="utf-8")
+            self.assertIn("demo_scene", txt)
+            self.assertIn("clip-path", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

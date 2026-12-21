@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "rphoton_capture",
+  "version": "1.0.0",
+  "name": "RPhoton Oracle Capture",
+  "description": "Hidden-window exact-pose screenshot capture mod for Java vs RPhoton visual parity verification.",
+  "environment": "client",
+  "mixins": [
+    "rphotoncap.mixins.json"
+  ]
+}

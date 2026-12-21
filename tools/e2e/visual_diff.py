@@ -1,27 +1,24 @@
 """Automated visual parity & regression checker for RPhoton vs Java/original Photon.
 
-Solves the blind spot of global-only SSIM/dE scores (where a matching sky hides
-localized bugs in distant forests, grass shadows, or SSRT seams) via three modes:
-
-1. `compare REF CAND`  - Deep single-pair diff: CIEDE2000, 4x4 spatial grid,
-   signed luma bias, sharp horizontal/vertical seam detector, diagnostic hints,
-   2x2 contact sheet, 3x zoomed worst-cell crop, JSON + Markdown report.
+Modes:
+1. `compare REF CAND`  - Deep single-pair diff: CIEDE2000, 4x4 grid, seam detector,
+   2x2 contact sheet, zoomed worst-cell crop, JSON + Markdown report.
 2. `batch REF_DIR CAND_DIR` - Batch compare matching PNGs across two directories.
-3. `suite` - Isolated Horizon capture on a copied save or seeded world using a
-   poses JSON file, comparing against Java Photon reference PNGs (or baseline)
-   plus automatic client-log & frame-health verification.
+3. `suite` - Isolated Horizon capture on a copied save or seeded world using either
+   `--poses builtin` (50-scene parity suite) or a custom poses JSON file, with optional
+   headless Java Photon capture and categorized Markdown reporting.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,19 +27,40 @@ import numpy as np
 from PIL import Image
 
 from tools.build.package import PACK_DIR, resolve_target_instance
-from tools.e2e.metrics import compute_ssim, delta_e_2000, frame_health, load_rgb_u8
+from tools.e2e.java_oracle import capture_java_poses
+from tools.e2e.metrics import compute_flip_ldr, compute_ssim, delta_e_2000, frame_health, load_rgb_u8
+from tools.e2e.parity_scenes import build_parity_poses, filter_poses
 from tools.e2e.rphoton_harness import RPhotonHarness, cleanup_stale_sockets
 from tools.e2e.test_profiles import patch_manifest_defaults
+from tools.e2e.visual_diff_html import write_html_report
+from tools.e2e.visual_diff_report import (
+    Thresholds,
+    build_hints,
+    format_markdown_report,
+    print_pair_summary,
+    save_visuals,
+)
+
+__all__ = [
+    "Thresholds",
+    "analyze_pair",
+    "detect_seams",
+    "format_markdown_report",
+    "is_benign_client_error",
+    "main",
+]
+
+BENIGN_CLIENT_LOG_PATTERNS = (
+    "failed to request minecraft services public key",
+    "failed to fetch minecraft services",
+    "could not reach the minecraft services",
+    "mod-browser/v2/index-",
+)
 
 
-@dataclass(frozen=True)
-class Thresholds:
-    max_mean_de: float = 5.0
-    max_cell_de: float = 9.0
-    max_cell_dy: float = 6.5
-    min_ssim: float = 0.78
-    max_seam_step: float = 8.0
-    max_magenta: float = 0.005
+def is_benign_client_error(line: str) -> bool:
+    low = line.lower()
+    return any(pat in low for pat in BENIGN_CLIENT_LOG_PATTERNS)
 
 
 def _luma(rgb_f: np.ndarray) -> np.ndarray:
@@ -50,16 +68,10 @@ def _luma(rgb_f: np.ndarray) -> np.ndarray:
 
 
 def detect_seams(dy_map: np.ndarray) -> dict[str, Any]:
-    """Detect unnatural sharp full-width horizontal or full-height vertical steps in signed luma diff.
-
-    Catches screen-space artifacts such as grazing SSRT self-intersection bands or sharp
-    shadow/RT fade cutoffs across open terrain without triggering on isolated grass tufts.
-    """
+    """Detect unnatural sharp full-width horizontal or full-height vertical steps in signed luma diff."""
     h, w = dy_map.shape
-    # Row-median suppresses isolated foliage/objects and exposes continuous horizontal bands.
     row_med = np.median(dy_map, axis=1)
     row_grad = np.abs(np.diff(row_med))
-    # Ignore 4px border margin
     margin_y = min(4, max(0, h // 20))
     if h - 2 * margin_y > 2:
         sub_h = row_grad[margin_y : h - 1 - margin_y]
@@ -123,100 +135,6 @@ def _grid_4x4(
     return cells, worst
 
 
-def _build_hints(
-    cells: list[dict[str, Any]],
-    seams: dict[str, Any],
-    cand_health: dict[str, Any],
-    thresholds: Thresholds,
-) -> list[str]:
-    hints: list[str] = []
-    if cand_health["is_flat"]:
-        hints.append("Кадр плоский (std_luma < 1.0): возможен сбой рендера или пустая текстура.")
-    if cand_health["magenta_ratio"] > thresholds.max_magenta:
-        hints.append(f"Обнаружены magenta-пиксели ({cand_health['magenta_ratio']:.4f}): ошибка шейдера/текстуры.")
-
-    sky_cells = [c for c in cells if c["row"] <= 1]
-    terrain_cells = [c for c in cells if c["row"] >= 2]
-    max_sky_dy = max((abs(c["dy_mean"]) for c in sky_cells), default=0.0)
-    max_ter_pos = max((c["dy_mean"] for c in terrain_cells), default=0.0)
-    min_ter_neg = min((c["dy_mean"] for c in terrain_cells), default=0.0)
-
-    if max_sky_dy > thresholds.max_cell_dy:
-        hints.append("Расхождение в верхней половине (небо/облака/виньетка): проверь время суток, облака или vignette.")
-    if max_ter_pos > thresholds.max_cell_dy:
-        hints.append(
-            f"Нижняя половина пересвечена (до +{max_ter_pos:.1f} Y): проверь SHADOW_SSRT, sss_depth, sheen или альфа-тест теней."
-        )
-    if min_ter_neg < -thresholds.max_cell_dy:
-        hints.append(
-            f"Нижняя половина темнее эталона (до {min_ter_neg:.1f} Y): проверь solid_materials, перетемнение теней или контровой SSRT."
-        )
-    if seams["horizontal_max_step"] >= thresholds.max_seam_step:
-        hints.append(
-            f"Резкий горизонтальный шов на строке y={seams['horizontal_row']} ({seams['horizontal_frac']:.2%}, "
-            f"скачок {seams['horizontal_max_step']:.1f} Y): проверь SSRT normal_bias или границу shadow_distance/ray_distance."
-        )
-    if seams["vertical_max_step"] >= thresholds.max_seam_step:
-        hints.append(
-            f"Резкий вертикальный шов на столбце x={seams['vertical_col']} ({seams['vertical_frac']:.2%}, "
-            f"скачок {seams['vertical_max_step']:.1f} Y)."
-        )
-    return hints
-
-
-def _save_visuals(
-    ref_u8: np.ndarray,
-    cand_u8: np.ndarray,
-    de_map: np.ndarray,
-    dy_map: np.ndarray,
-    worst_cell: dict[str, Any],
-    out_dir: Path,
-    prefix: str,
-) -> dict[str, str]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    h, w, _ = ref_u8.shape
-
-    # Signed luma heatmap: red = candidate brighter, blue = candidate darker, dark green = match
-    signed_vis = np.zeros_like(ref_u8)
-    signed_vis[..., 0] = np.clip(dy_map * 3.0, 0, 255).astype(np.uint8)
-    signed_vis[..., 2] = np.clip(-dy_map * 3.0, 0, 255).astype(np.uint8)
-    signed_vis[..., 1] = np.clip(64.0 - np.abs(dy_map) * 2.0, 0, 64).astype(np.uint8)
-
-    de_u8 = np.clip(de_map * (255.0 / 25.0), 0, 255).astype(np.uint8)
-    de_heat = cv2.cvtColor(cv2.applyColorMap(de_u8, cv2.COLORMAP_INFERNO), cv2.COLOR_BGR2RGB)
-
-    # Mark worst cell on candidate and heatmaps
-    x0, y0, x1, y1 = worst_cell["box"]
-    cand_box = cand_u8.copy()
-    cv2.rectangle(cand_box, (x0, y0), (x1 - 1, y1 - 1), (255, 40, 255), 3)
-    cv2.rectangle(signed_vis, (x0, y0), (x1 - 1, y1 - 1), (255, 255, 0), 3)
-
-    # Downscale contact sheet panels to <= 960px wide so PNG stays lightweight
-    scale = min(1.0, 960.0 / max(w, 1))
-    pw, ph = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-    panels = [
-        cv2.resize(img, (pw, ph), interpolation=cv2.INTER_AREA)
-        for img in (ref_u8, cand_box, signed_vis, de_heat)
-    ]
-    sheet = np.vstack([np.hstack([panels[0], panels[1]]), np.hstack([panels[2], panels[3]])])
-    sheet_path = out_dir / f"{prefix}contact_sheet.png"
-    Image.fromarray(sheet, mode="RGB").save(sheet_path, format="PNG", compress_level=3)
-
-    # 2x-3x zoomed side-by-side crop of the worst cell
-    crop_ref = ref_u8[y0:y1, x0:x1]
-    crop_cand = cand_u8[y0:y1, x0:x1]
-    zoom = 2 if (x1 - x0) >= 360 else 3
-    zw, zh = (x1 - x0) * zoom, (y1 - y0) * zoom
-    z_ref = cv2.resize(crop_ref, (zw, zh), interpolation=cv2.INTER_NEAREST)
-    z_cand = cv2.resize(crop_cand, (zw, zh), interpolation=cv2.INTER_NEAREST)
-    sep = np.full((zh, 6, 3), [255, 0, 255], dtype=np.uint8)
-    zoom_img = np.hstack([z_ref, sep, z_cand])
-    zoom_path = out_dir / f"{prefix}worst_cell_zoom.png"
-    Image.fromarray(zoom_img, mode="RGB").save(zoom_path, format="PNG", compress_level=3)
-
-    return {"contact_sheet": str(sheet_path), "worst_cell_zoom": str(zoom_path)}
-
-
 def analyze_pair(
     ref_path: Path,
     cand_path: Path,
@@ -224,6 +142,8 @@ def analyze_pair(
     out_dir: Path | None = None,
     prefix: str = "",
     thresholds: Thresholds = Thresholds(),
+    name: str = "",
+    category: str = "",
 ) -> dict[str, Any]:
     """Deeply compare candidate screenshot against reference screenshot with grid & seam checks."""
     ref_u8 = load_rgb_u8(ref_path)
@@ -241,6 +161,7 @@ def analyze_pair(
     psnr = 99.0 if mse < 1e-12 else float(20.0 * np.log10(255.0 / rmse))
     ssim = compute_ssim(ref_u8, cand_u8)
     de_map = delta_e_2000(ref_f / 255.0, cand_f / 255.0)
+    flip_map = compute_flip_ldr(ref_f / 255.0, cand_f / 255.0)
 
     y_ref = _luma(ref_f)
     y_cand = _luma(cand_f)
@@ -254,6 +175,27 @@ def analyze_pair(
     max_cell_de = max(c["de_mean"] for c in cells)
     max_cell_dy = max(abs(c["dy_mean"]) for c in cells)
     mean_de = float(de_map.mean())
+    flip_mean = float(flip_map.mean())
+    outlier_area_pct = float((de_map > 10.0).mean() * 100.0)
+    chroma_bias_ratio = round(abs(mean_de) / max(abs(float(dy_map.mean())) * 0.5 + 1.0, 1.0), 3)
+    global_metrics = {
+        "ssim": round(ssim, 5),
+        "flip_mean": round(flip_mean, 5),
+        "flip_p95": round(float(np.percentile(flip_map, 95)), 5),
+        "psnr_db": round(psnr, 2),
+        "mae_255": round(float(abs_diff.mean()), 2),
+        "de_mean": round(mean_de, 2),
+        "de_median": round(float(np.median(de_map)), 2),
+        "de_p90": round(float(np.percentile(de_map, 90)), 2),
+        "de_p95": round(float(np.percentile(de_map, 95)), 2),
+        "de_p99": round(float(np.percentile(de_map, 99)), 2),
+        "outlier_area_pct": round(outlier_area_pct, 2),
+        "chroma_bias_ratio": chroma_bias_ratio,
+        "dy_mean": round(float(dy_map.mean()), 2),
+        "channel_bias_rgb": [round(float((cand_f[..., i] - ref_f[..., i]).mean()), 2) for i in range(3)],
+        "ref_rgb": [round(float(ref_f[..., i].mean()), 1) for i in range(3)],
+        "cand_rgb": [round(float(cand_f[..., i].mean()), 1) for i in range(3)],
+    }
     failures: list[str] = []
     if cand_health["is_flat"]:
         failures.append("candidate frame is flat")
@@ -274,10 +216,28 @@ def analyze_pair(
     if seams["vertical_max_step"] >= thresholds.max_seam_step:
         failures.append(f"vertical seam step={seams['vertical_max_step']:.1f} >= {thresholds.max_seam_step}")
 
-    hints = _build_hints(cells, seams, cand_health, thresholds)
+    hints = build_hints(cells, seams, cand_health, thresholds, category=category, global_metrics=global_metrics)
     visuals: dict[str, str] = {}
     if out_dir is not None:
-        visuals = _save_visuals(ref_u8, cand_u8, de_map, dy_map, worst_cell, out_dir, prefix)
+        tag = "PASS" if not failures else "FAIL"
+        disp_name = name or cand_path.stem
+        summary_line = (
+            f"{disp_name} [{tag}] | FLIP={flip_mean:.3f} | SSIM={ssim:.3f} | "
+            f"mean/med dE={mean_de:.2f}/{global_metrics['de_median']:.2f} | "
+            f"area>10dE={outlier_area_pct:.1f}% | max|dY|={max_cell_dy:.1f}"
+        )
+        visuals = save_visuals(
+            ref_u8,
+            cand_u8,
+            de_map,
+            dy_map,
+            worst_cell,
+            out_dir,
+            prefix,
+            flip_map=flip_map,
+            label=disp_name,
+            summary_line=summary_line,
+        )
 
     return {
         "reference": str(ref_path),
@@ -286,19 +246,7 @@ def analyze_pair(
         "passed": len(failures) == 0,
         "failures": failures,
         "hints": hints,
-        "global": {
-            "ssim": round(ssim, 5),
-            "psnr_db": round(psnr, 2),
-            "mae_255": round(float(abs_diff.mean()), 2),
-            "de_mean": round(mean_de, 2),
-            "de_median": round(float(np.median(de_map)), 2),
-            "de_p90": round(float(np.percentile(de_map, 90)), 2),
-            "de_p95": round(float(np.percentile(de_map, 95)), 2),
-            "dy_mean": round(float(dy_map.mean()), 2),
-            "channel_bias_rgb": [round(float((cand_f[..., i] - ref_f[..., i]).mean()), 2) for i in range(3)],
-            "ref_rgb": [round(float(ref_f[..., i].mean()), 1) for i in range(3)],
-            "cand_rgb": [round(float(cand_f[..., i].mean()), 1) for i in range(3)],
-        },
+        "global": global_metrics,
         "max_cell_de": round(max_cell_de, 2),
         "max_cell_abs_dy": round(max_cell_dy, 2),
         "worst_cell": worst_cell,
@@ -310,65 +258,30 @@ def analyze_pair(
     }
 
 
-def format_markdown_report(title: str, results: dict[str, dict[str, Any]]) -> str:
-    """Render concise Markdown summary table for one or more analyzed image pairs."""
-    lines = [f"# {title}", ""]
-    lines.append("| Сцена | Статус | SSIM | mean ΔE | median ΔE | max cell ΔE | max \\|dY\\| | Худший сектор | Шов H/V |")
-    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |")
-    for name, r in results.items():
-        g = r["global"]
-        wc = r["worst_cell"]
-        sm = r["seams"]
-        st = "PASS" if r["passed"] else "FAIL"
-        lines.append(
-            f"| `{name}` | **{st}** | {g['ssim']:.4f} | {g['de_mean']:.2f} | {g['de_median']:.2f} | "
-            f"{r['max_cell_de']:.2f} | {r['max_cell_abs_dy']:.1f} | "
-            f"`[{wc['row']},{wc['col']}]` (dY {wc['dy_mean']:+.1f}) | "
-            f"{sm['horizontal_max_step']:.1f} / {sm['vertical_max_step']:.1f} |"
-        )
-    lines.append("")
-    for name, r in results.items():
-        lines.append(f"## Сцена `{name}`")
-        if r["failures"]:
-            lines.append("- **Нарушения порогов:** " + "; ".join(r["failures"]))
-        if r["hints"]:
-            for h in r["hints"]:
-                lines.append(f"- **Подсказка:** {h}")
-        if r["visuals"]:
-            lines.append(
-                f"- **Визуализация:** `contact_sheet` = `{r['visuals']['contact_sheet']}`, "
-                f"`worst_cell_zoom` = `{r['visuals']['worst_cell_zoom']}`"
-            )
-        lines.append("")
-    return "\n".join(lines)
-
-
-def _print_pair_summary(name: str, r: dict[str, Any]) -> None:
-    g = r["global"]
-    wc = r["worst_cell"]
-    sm = r["seams"]
-    tag = "PASS" if r["passed"] else "FAIL"
-    print(
-        f"[{tag}] {name}: SSIM={g['ssim']:.4f} mean_dE={g['de_mean']:.2f} med_dE={g['de_median']:.2f} "
-        f"max_cell_dE={r['max_cell_de']:.2f} max_|dY|={r['max_cell_abs_dy']:.1f} "
-        f"worst=[{wc['row']},{wc['col']}](dY={wc['dy_mean']:+.1f}) "
-        f"seam_H/V={sm['horizontal_max_step']:.1f}/{sm['vertical_max_step']:.1f}"
-    )
-    for f in r["failures"]:
-        print(f"    FAIL: {f}")
-    for h in r["hints"]:
-        print(f"    HINT: {h}")
+def _resolve_poses(args: argparse.Namespace) -> list[dict[str, Any]]:
+    if str(args.poses).lower() == "builtin":
+        fp = tuple(args.forest_pose) if args.forest_pose else None
+        poses = build_parity_poses(origin=tuple(args.origin), cave_y=args.cave_y, forest_pose=fp)
+    else:
+        poses_spec = json.loads(Path(args.poses).read_text(encoding="utf-8"))
+        poses = poses_spec if isinstance(poses_spec, list) else poses_spec["poses"]
+    cats = [c for c in args.categories.split(",")] if args.categories else None
+    if cats or args.filter:
+        poses = filter_poses(poses, categories=cats, name_regex=args.filter)
+    if not poses:
+        raise SystemExit("Pose list is empty after applying filters.")
+    return poses
 
 
 def _run_suite(args: argparse.Namespace, thresholds: Thresholds) -> int:
     """Capture poses in an isolated Horizon session (temp copy of world) and verify parity."""
-    poses_spec = json.loads(Path(args.poses).read_text(encoding="utf-8"))
-    poses: list[dict[str, Any]] = poses_spec if isinstance(poses_spec, list) else poses_spec["poses"]
-    if not poses:
-        raise SystemExit("Poses JSON contains no poses.")
+    poses = _resolve_poses(args)
+    pose_meta = {str(p["name"]): p for p in poses}
 
     out_dir = Path(args.out_dir).resolve() if args.out_dir else Path(tempfile.mkdtemp(prefix="rphoton_vdiff_suite_"))
     out_dir.mkdir(parents=True, exist_ok=True)
+    resolved_poses_path = out_dir / "poses_resolved.json"
+    resolved_poses_path.write_text(json.dumps(poses, indent=2, ensure_ascii=False), encoding="utf-8")
     cleanup_stale_sockets()
 
     _, inst_home = resolve_target_instance(pack_id="rphoton", instance=args.instance)
@@ -407,32 +320,116 @@ def _run_suite(args: argparse.Namespace, thresholds: Thresholds) -> int:
                 keep_world=False,
             ) as h:
                 h.hide_hud()
-                h.cmd("gamerule doDaylightCycle false")
+                h.cmd("gamemode spectator @s")
+                h.cmd("gamerule advance_time false")
+                h.cmd("gamerule advance_weather false")
+                h.cmd("gamerule spawn_mobs false")
+                h.cmd("gamerule block_drops false")
+                h.cmd("gamerule mob_drops false")
+                h.cmd("gamerule entity_drops false")
+                h.cmd("gamerule random_tick_speed 0")
+                h.cmd("gamerule fire_spread_radius_around_player 0")
                 h.cmd("weather clear 999999")
-                for p in poses:
+                last_weather = "clear"
+                last_dim = "overworld"
+                last_gamemode = "spectator"
+                last_pos: tuple[float, float] | None = None
+                had_effects = False
+                prev_had_cleanup = False
+
+                for idx, p in enumerate(poses, start=1):
                     name = str(p["name"])
+                    dim = str(p.get("dimension") or "overworld").removeprefix("minecraft:")
+                    x, y, z = (float(v) for v in p["pos"])
+                    yaw, pitch = (float(v) for v in p["rot"])
+                    weather = str(p.get("weather") or "clear").lower()
+                    gamemode = str(p.get("gamemode") or "spectator").lower()
+                    effects = list(p.get("effects") or [])
+                    setup_cmds = list(p.get("setup") or [])
+                    cleanup_cmds = list(p.get("cleanup") or [])
+
+                    h.cmd("tick unfreeze")
+                    if gamemode != last_gamemode:
+                        h.cmd(f"gamemode {gamemode} @s")
+                        last_gamemode = gamemode
+                    if had_effects:
+                        h.cmd("effect clear @s")
+                        had_effects = False
+
+                    far_move = last_pos is None or math.hypot(x - last_pos[0], z - last_pos[1]) > 32.0
+                    dim_changed = dim != last_dim
+                    h.cmd(f"execute in minecraft:{dim} run tp @s {x:.4f} {y - 1.62:.4f} {z:.4f} {yaw:.3f} {pitch:.3f}")
+                    if dim_changed or far_move:
+                        time.sleep(0.6)
+                        h.wait_settled(timeout=90)
+                        h.wait_ticks(6)
+                        last_dim = dim
+                    last_pos = (x, z)
+
                     if p.get("time_ticks") is not None:
                         h.cmd(f"time set {int(p['time_ticks'])}")
-                    if p.get("weather"):
-                        h.cmd(f"weather {p['weather']} 999999")
-                    x, y, z = p["pos"]
-                    yaw, pitch = p["rot"]
-                    h.set_camera_pose(float(x), float(y), float(z), float(yaw), float(pitch))
+                    if weather != last_weather or p.get("rain") is not None:
+                        h.cmd(f"weather {weather} 999999")
+                        h.cmd("tick sprint 120")
+                        time.sleep(0.6)
+                        last_weather = weather
+                    if effects:
+                        for eff in effects:
+                            h.cmd(f"effect give @s {eff}")
+                        had_effects = True
+                    for sc in setup_cmds:
+                        h.cmd(str(sc))
+                    if setup_cmds:
+                        h.cmd(f"tick sprint {int(p.get('setup_wait_ticks', 14))}")
+                        h.cmd("kill @e[type=minecraft:item]")
+                        h.cmd("tick sprint 40")
+                        h.cmd("kill @e[type=minecraft:item]")
+                        time.sleep(0.4)
+                    elif prev_had_cleanup:
+                        h.cmd("tick sprint 40")
+                        h.cmd("kill @e[type=minecraft:item]")
+                    prev_had_cleanup = False
+                    h.cmd("tick freeze")
+                    h.wait_ticks(6)
+
+                    h.set_camera_pose(x, y, z, yaw, pitch)
                     h.wait_settled(timeout=90)
+                    time.sleep(0.25)
                     png_path = out_dir / "captures" / f"{name}.png"
-                    h.screenshot_sequence(
-                        png_path,
-                        frames=int(p.get("frames", 32)),
-                        step_ms=float(p.get("step_ms", 50.0)),
-                    )
+                    for attempt in range(3):
+                        try:
+                            h.screenshot_sequence(
+                                png_path,
+                                frames=int(p.get("frames", 24)),
+                                step_ms=float(p.get("step_ms", 50.0)),
+                            )
+                            break
+                        except RuntimeError as exc:
+                            if "changed while it ran" in str(exc) and attempt < 2:
+                                h.wait_settled(timeout=90)
+                                time.sleep(0.4)
+                                continue
+                            raise
                     captured[name] = png_path
+                    print(f"[Horizon {idx}/{len(poses)}] Captured {name}")
+
+                    if cleanup_cmds:
+                        h.cmd("tick unfreeze")
+                        for cc in cleanup_cmds:
+                            h.cmd(str(cc))
+                        h.cmd("kill @e[type=minecraft:item]")
+                        h.cmd("tick sprint 30")
+                        h.wait_ticks(2)
+                        h.cmd("tick freeze")
+                        prev_had_cleanup = True
 
                 log_txt = h.read_client_log()
                 (out_dir / "client_latest.log").write_text(log_txt, encoding="utf-8")
                 for ln in log_txt.splitlines():
                     low = ln.lower()
                     if any(tok in low for tok in ("error", "panicked", "refused", "failed")):
-                        client_errors.append(ln)
+                        if not is_benign_client_error(ln):
+                            client_errors.append(ln)
     finally:
         shutil.rmtree(tmp_world_dir, ignore_errors=True)
 
@@ -442,17 +439,50 @@ def _run_suite(args: argparse.Namespace, thresholds: Thresholds) -> int:
         print(f"[FAIL] Client log has {len(client_errors)} error line(s): {client_errors[0]}")
 
     ref_dir = Path(args.ref_dir).expanduser().resolve() if args.ref_dir else None
+    if args.java_instance:
+        if src_world is None:
+            raise SystemExit("--java-instance requires --world so Java and Horizon use the exact same save.")
+        if ref_dir is None:
+            ref_dir = out_dir / "java_refs"
+        have_all = ref_dir.is_dir() and all((ref_dir / f"{p['name']}.png").is_file() for p in poses)
+        if args.fresh_java or not have_all:
+            first_png = next(iter(captured.values()))
+            cap_w, cap_h = Image.open(first_png).size
+            print(f"[JavaOracle] Capturing {len(poses)} pose(s) headlessly at {cap_w}x{cap_h} (RD={args.render_distance})...")
+            capture_java_poses(
+                instance_dir=Path(args.java_instance),
+                world_dir=src_world,
+                poses_path=resolved_poses_path,
+                out_dir=ref_dir,
+                mc_dir=Path(args.mc_dir) if args.mc_dir else None,
+                java_bin=args.java,
+                javac_bin=args.javac,
+                width=cap_w,
+                height=cap_h,
+                render_distance=args.render_distance,
+                shader_profile=args.profile,
+                hidden=not args.visible_java,
+                timeout_sec=args.java_timeout or None,
+            )
+
     for name, cand_png in captured.items():
         if ref_dir is not None and (ref_dir / f"{name}.png").is_file():
+            meta = pose_meta.get(name, {})
             rep = analyze_pair(
                 ref_dir / f"{name}.png",
                 cand_png,
                 out_dir=out_dir / "diffs",
                 prefix=f"{name}_",
                 thresholds=thresholds,
+                name=name,
+                category=str(meta.get("category") or ""),
             )
+            if meta.get("category"):
+                rep["category"] = str(meta["category"])
+            if meta.get("description"):
+                rep["description"] = str(meta["description"])
             results[name] = rep
-            _print_pair_summary(name, rep)
+            print_pair_summary(name, rep)
             if not rep["passed"]:
                 failed = True
         else:
@@ -468,6 +498,7 @@ def _run_suite(args: argparse.Namespace, thresholds: Thresholds) -> int:
             format_markdown_report("RPhoton Visual Parity Suite", results),
             encoding="utf-8",
         )
+        write_html_report("RPhoton Visual Parity Suite", results, out_dir / "report.html")
     print(f"[Output] {out_dir}")
     return 1 if failed else 0
 
@@ -497,9 +528,21 @@ def main(argv: list[str] | None = None) -> int:
     _add_threshold_args(p_batch)
 
     p_suite = sub.add_parser("suite", help="Capture isolated Horizon poses and compare against Java refs.")
-    p_suite.add_argument("--poses", required=True, help="JSON file listing camera poses and time_ticks")
+    p_suite.add_argument("--poses", required=True, help="JSON path or 'builtin' for the 50-scene parity suite")
+    p_suite.add_argument("--origin", type=int, nargs=3, default=[0, 180, 0], metavar=("X", "Y", "Z"))
+    p_suite.add_argument("--cave-y", type=int, default=44)
+    p_suite.add_argument("--forest-pose", type=float, nargs=5, default=None, metavar=("X", "Y", "Z", "YAW", "PITCH"))
+    p_suite.add_argument("--categories", default=None, help="Comma-separated category filter for poses")
+    p_suite.add_argument("--filter", default=None, help="Regex filter on scene name")
     p_suite.add_argument("--world", default=None, help="Optional world save dir to copy into an isolated temp save")
     p_suite.add_argument("--ref-dir", default=None, help="Directory with matching <pose_name>.png reference screenshots")
+    p_suite.add_argument("--java-instance", default=None, help="Fabric 26.3 instance dir to auto-capture Java Photon references")
+    p_suite.add_argument("--mc-dir", default=None, help="Optional Minecraft root dir (versions/, libraries/, assets/) for --java-instance")
+    p_suite.add_argument("--java", default=None, help="Optional JDK 25+ java binary path")
+    p_suite.add_argument("--javac", default=None, help="Optional JDK 25+ javac binary path")
+    p_suite.add_argument("--java-timeout", type=int, default=0, help="Java oracle timeout in seconds (0 = auto)")
+    p_suite.add_argument("--fresh-java", action="store_true", help="Re-capture Java references even if already present in --ref-dir")
+    p_suite.add_argument("--visible-java", action="store_true", help="Show Java window instead of hiding it")
     p_suite.add_argument("--pack-dir", default=str(PACK_DIR))
     p_suite.add_argument("--instance", default=None)
     p_suite.add_argument("--profile", default="Ultra", choices=["Low", "Medium", "High", "Ultra"])
@@ -523,9 +566,10 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = args.out_dir.resolve() if args.out_dir else Path(tempfile.mkdtemp(prefix="rphoton_vdiff_"))
         rep = analyze_pair(args.reference, args.candidate, out_dir=out_dir, thresholds=thresholds)
         name = args.candidate.stem
-        _print_pair_summary(name, rep)
+        print_pair_summary(name, rep)
         (out_dir / "report.json").write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
         (out_dir / "report.md").write_text(format_markdown_report("RPhoton Visual Diff", {name: rep}), encoding="utf-8")
+        write_html_report("RPhoton Visual Diff", {name: rep}, out_dir / "report.html")
         print(f"[Output] {out_dir}")
         return 0 if rep["passed"] else 1
 
@@ -545,13 +589,14 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             rep = analyze_pair(rp, cp, out_dir=out_dir, prefix=f"{rp.stem}_", thresholds=thresholds)
             results[rp.stem] = rep
-            _print_pair_summary(rp.stem, rep)
+            print_pair_summary(rp.stem, rep)
             if not rep["passed"]:
                 failed = True
         if not results:
             raise SystemExit("No matching PNG filenames found between reference and candidate directories.")
         (out_dir / "report.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
         (out_dir / "report.md").write_text(format_markdown_report("RPhoton Batch Visual Diff", results), encoding="utf-8")
+        write_html_report("RPhoton Batch Visual Diff", results, out_dir / "report.html")
         print(f"[Output] {out_dir}")
         return 1 if failed else 0
 

@@ -153,6 +153,53 @@ def compute_ssim(img_a: np.ndarray, img_b: np.ndarray) -> float:
     return float(np.mean(vals))
 
 
+def compute_flip_ldr(
+    rgb_a: np.ndarray,
+    rgb_b: np.ndarray,
+    *,
+    pixels_per_degree: float = 67.0,
+) -> np.ndarray:
+    """Fast vectorized perceptual error map inspired by NVIDIA LDR-FLIP (0 = match, 1 = strong diff).
+
+    Applies contrast-sensitivity spatial filtering (narrow for luminance L*, wider for chroma a*/b*),
+    combines perceptual color distance with Sobel luminance feature/edge difference so isolated 1-px
+    noise contributes less than broad lighting, shadow, or color mismatches.
+    """
+    lab1 = rgb_to_lab(np.clip(rgb_a, 0.0, 1.0))
+    lab2 = rgb_to_lab(np.clip(rgb_b, 0.0, 1.0))
+
+    # Approximate human CSF spatial Gaussian sigmas in pixels (scaled from default 67 px/deg).
+    scale = max(pixels_per_degree / 67.0, 0.25)
+    sig_y = 0.7 * scale
+    sig_c = 2.0 * scale
+
+    def _csf_filter(lab: np.ndarray) -> np.ndarray:
+        l_f = cv2.GaussianBlur(lab[..., 0], (0, 0), sigmaX=sig_y, sigmaY=sig_y)
+        a_f = cv2.GaussianBlur(lab[..., 1], (0, 0), sigmaX=sig_c, sigmaY=sig_c)
+        b_f = cv2.GaussianBlur(lab[..., 2], (0, 0), sigmaX=sig_c, sigmaY=sig_c)
+        return np.stack([l_f, a_f, b_f], axis=-1)
+
+    f1 = _csf_filter(lab1)
+    f2 = _csf_filter(lab2)
+    diff = f1 - f2
+    # Opponent-weighted Lab color distance mapped smoothly onto [0, 1] (FLIP normalization).
+    hyab = np.abs(diff[..., 0]) + np.hypot(diff[..., 1], diff[..., 2])
+    c_max = 100.0
+    de_c = np.power(np.clip(hyab / c_max, 0.0, 1.0), 0.7)
+
+    # Feature/edge difference via Sobel gradient magnitudes on luminance L*.
+    def _grad_mag(l_ch: np.ndarray) -> np.ndarray:
+        gx = cv2.Sobel(l_ch, cv2.CV_32F, 1, 0, ksize=3) * 0.25
+        gy = cv2.Sobel(l_ch, cv2.CV_32F, 0, 1, ksize=3) * 0.25
+        return np.hypot(gx, gy)
+
+    g1 = _grad_mag(f1[..., 0])
+    g2 = _grad_mag(f2[..., 0])
+    de_f = np.clip(np.abs(g1 - g2) / 50.0, 0.0, 1.0)
+    # FLIP blending: strong structural edge mismatches amplify error toward 1.0.
+    return np.clip(1.0 - (1.0 - de_c) * (1.0 - 0.5 * de_f), 0.0, 1.0).astype(np.float32)
+
+
 def frame_health(rgb_u8: np.ndarray) -> dict[str, Any]:
     """Check frame integrity (non-flat, non-black, low magenta error pixels, channel stats)."""
     f = rgb_u8.astype(np.float32)
