@@ -55,11 +55,12 @@
 ## Структура репозитория
 
 - `pack/`: пакет шейдера Horizon Shader API 0.2 (`horizon-shaders.toml`, WGSL-модули, текстуры и LUT, `LICENSE`, `README.md`).
-- `lang/`: словари `en_us.json` и `ru_ru.json` с полным совпадением ключей (`223` ключа).
+- `lang/`: словари `en_us.json` и `ru_ru.json` с полным совпадением ключей (`342` ключа).
 - `docs/`: полный отчёт по GPU и FPS ([`BENCHMARKS-ru.md`](docs/BENCHMARKS-ru.md)).
 - `tools/build/`: конвертер ресурсов из оригинального Photon (`convert_assets.py`), сборщик EN/RU `.hshader` с установкой в инстанс (`package.py`) и предполётные проверки (`pr_ready.py`).
 - `tools/parity/`: прямые GPU-тесты `GLSL` оригинала против `WGSL` порта (`wgpu` + `glslc`).
 - `tools/e2e/`: изолированный E2E-стенд, покадровый GPU/FPS-бенчмарк каждого параметра (`rphoton_bench.py`) и попиксельная сверка (`SSIM`, `PSNR`, `MAE`, `ΔE2000`, `rt_e2e_verify.py`).
+- `tools/java_capture_mod/`: минимальный клиентский Fabric-мод для скрытого захвата эталонных кадров Java Photon с точным совпадением камеры.
 
 ## Сборка из исходников и проверка
 

@@ -18,3 +18,7 @@ __pycache__/
 *.log
 *.tmp
 .DS_Store
+
+# Java capture mod build outputs
+*.class
+*.jar

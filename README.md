@@ -55,11 +55,12 @@ Measured on **NVIDIA GeForce RTX 4060 Ti** + **Intel Core i5-12400F** (Linux, Vu
 ## Repository Layout
 
 - `pack/` — Horizon Shader API 0.2 pack (`horizon-shaders.toml`, WGSL stages, LUTs/textures, `LICENSE`, `README.md`).
-- `lang/` — `en_us.json` and `ru_ru.json` localization tables with strict key parity (`223` keys).
+- `lang/` — `en_us.json` and `ru_ru.json` localization tables with strict key parity (`342` keys).
 - `docs/` — hardware GPU/FPS benchmark report ([`BENCHMARKS.md`](docs/BENCHMARKS.md)).
 - `tools/build/` — asset converter (`convert_assets.py`), EN/RU `.hshader` packager and instance installer (`package.py`), and pre-flight validation suite (`pr_ready.py`).
 - `tools/parity/` — direct `GLSL` vs `WGSL` GPU parity probes (`wgpu` + `glslc`).
 - `tools/e2e/` — isolated E2E verification harness, per-option GPU/FPS ablation benchmark (`rphoton_bench.py`), and visual parity suite (`SSIM`, `PSNR`, `MAE`, `ΔE2000`, `rt_e2e_verify.py`).
+- `tools/java_capture_mod/` — minimal Fabric client mod for hidden-window, exact-pose Java Photon reference capture.
 
 ## Building & Verification
 
