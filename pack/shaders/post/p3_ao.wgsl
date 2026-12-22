@@ -396,7 +396,9 @@ fn compute(input: ComputeInput) {
     let px_size = vec2<f32>(1.0) / max(full_dims_f, vec2<f32>(1.0));
 
     let view_texel = clamp(half_texel * 2, vec2<i32>(0), full_dims - vec2<i32>(1));
-    let uv = (vec2<f32>(half_texel) + vec2<f32>(0.5)) / half_dims_f;
+    // Match exact center of view_texel so depth, normal, and reconstructed world position align
+    // (half_texel + 0.5)/half_dims shifts UV +0.5 full-res px and drops flat ground below its top face.
+    let uv = (vec2<f32>(view_texel) + vec2<f32>(0.5)) / full_dims_f;
     var depth = 0.0;
     if (in_valid) {
         depth = textureLoad(opaque_depth, view_texel, 0);
