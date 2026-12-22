@@ -171,3 +171,47 @@ Run locally:
 ```sh
 python3 -m tools.e2e.rphoton_bench --width 1920 --height 1080
 ```
+
+---
+
+## 6. Real-World 32-Chunk Benchmark (`0.1.1-beta`)
+
+Measured in a full natural world (`seed = 12345`, `1920×1044` window height, render distance `32`, `shadowCache = false`, `3,725` loaded chunks, `31,917` resident sections, `2,341` drawn sections, `93–111` mobs, `4,873` block entities): ocean bay, dark-oak forest, snowy peaks, and volumetric clouds on the same RTX 4060 Ti (`620.85.02`) and i5-12400F.
+
+### Horizon Ray Tracing Off (`HORIZON_RAY_TRACING=0`)
+
+| Configuration | Real FPS | 1% low | Frame p50 | GPU p50 | RPhoton Passes | CPU p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| **Vanilla Horizon (32 chunks)** | **967.5** | 537.1 | 1.00 ms | 0.97 ms | 0.00 ms | 0.45 ms |
+| **Low** (RT Off) | **142.9** | 81.7 | 7.01 ms | 6.69 ms | 6.01 ms | 2.51 ms |
+| **Medium** (RT Off) | **136.3** | 86.0 | 7.30 ms | 6.97 ms | 6.42 ms | 2.08 ms |
+| **High** (RT Off) | **131.7** | 82.6 | 7.55 ms | 7.03 ms | 6.58 ms | 2.11 ms |
+| **Ultra** (RT Off) | **119.8** | 73.5 | 8.37 ms | 7.97 ms | 7.53 ms | 2.19 ms |
+
+Key option deltas vs `Ultra` (`7.53 ms`, end check `116.2 FPS` / `7.35 ms`):
+
+| Option Change | Real FPS | RPhoton Passes | Δ Passes |
+|---|---:|---:|---:|
+| `shadows = false` | **138.7** | 5.06 ms | **-2.47 ms** |
+| `shadow_resolution = 4096` | **87.0** | 9.59 ms | **+2.06 ms** |
+| `shadow_distance = 256` | **93.8** | 8.76 ms | **+1.23 ms** |
+| `shadow_distance = 64` | **133.0** | 6.62 ms | **-0.91 ms** |
+| `shadow_color_opt = Off` | **129.6** | 6.66 ms | **-0.87 ms** |
+| `border_fog = false` | **121.8** | 6.67 ms | **-0.86 ms** |
+| All clouds off | **132.8** | 6.68 ms | **-0.85 ms** |
+| `vl_fog_opt = Off` | **130.6** | 6.69 ms | **-0.84 ms** |
+| `reflections = false` | **126.9** | 6.94 ms | **-0.59 ms** |
+| `water_caustics_opt = Off` | **125.3** | 6.98 ms | **-0.55 ms** |
+| `shader_ao_opt = Off` | **124.3** | 7.03 ms | **-0.50 ms** |
+| `shadow_ssrt_opt = Off` | **122.7** | 7.06 ms | **-0.47 ms** |
+
+### Horizon Ray Tracing On (`HORIZON_RAY_TRACING=1`)
+
+| Configuration | Real FPS | 1% low | Frame p50 | GPU p50 | RPhoton Passes | CPU p50 |
+|---|---:|---:|---:|---:|---:|---:|
+| **High + Default RT (`RT AO Only`)** | **32.1** | 28.7 | 30.20 ms | 10.49 ms | 8.72 ms | 4.98 ms |
+| **Ultra + Default RT (`RT AO Only`)** | **30.7** | 27.7 | 32.10 ms | 10.61 ms | 9.78 ms | 4.44 ms |
+| **Ultra + `RT AO + Indirect GI` (2 spp)** | **30.1** | 21.6 | 32.27 ms | 9.99 ms | 9.93 ms | 4.71 ms |
+| **`rt_enabled = false` in pack (Horizon RT still on)** | **29.4** | 25.4 | 33.59 ms | 10.38 ms | 9.47 ms | 4.86 ms |
+
+At 32 chunks, enabling `HORIZON_RAY_TRACING=1` holds frame time around `30–33 ms` (`29.4–32.1 FPS`) even when `rt_enabled = false` inside RPhoton, while RPhoton's own passes stay at `8.7–9.9 ms` (`1` to `8` RT GI samples all land at `29.4–30.1 FPS`). Disable Ray Tracing in Horizon settings or lower render distance to get `120–143 FPS` at 32 chunks.
