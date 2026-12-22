@@ -9,6 +9,15 @@
 
 ---
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Misty valley and lava fall](docs/screenshots/1.jpg) | ![Night village with warm block lights](docs/screenshots/2.jpg) |
+| ![Morning lake reflections and volumetric clouds](docs/screenshots/3.jpg) | ![The End sky and obsidian pillars](docs/screenshots/4.jpg) |
+
+---
+
 ## Installation
 
 1. Download the `en` or `ru` build from **Releases**.
