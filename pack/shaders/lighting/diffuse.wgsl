@@ -226,10 +226,11 @@ fn get_block_lighting(
 
     let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
     lpv_blocklight *= dark_mul;
-    lpv_blocklight += eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting);
+    let dyn_lights = eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting);
+    lpv_blocklight += dyn_lights;
 
     let dist_fade = linear_step(0.75, 1.0, scene_max * (1.0 / 64.0));
-    return mix(lpv_blocklight, mc_blocklight + eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting), dist_fade);
+    return mix(lpv_blocklight, mc_blocklight + dyn_lights, dist_fade);
 }
 
 fn get_sky_lighting(

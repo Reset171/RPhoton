@@ -26,6 +26,9 @@ fn get_cloud_shadows(scene_pos: vec3<f32>) -> f32 {
     let r = PLANET_RADIUS + (scene_pos.y + frame.camera_position.y - sea_level) * clouds_scale;
     let alt_frac = linear_step(CLOUDS_CUMULUS_RADIUS, CLOUDS_CUMULUS_TOP_RADIUS, r);
     let fade = smoothstep(0.05, 0.15, frame.light_direction.y) * clamp01(1.0 - alt_frac);
+    if (fade <= EPS) {
+        return 1.0;
+    }
 
     let cs_raw = bicubic_filter_tex(cloud_shadow_map, galaxy_top_sampler, cs_uv).x;
     let cs = cs_raw * fade + (1.0 - fade);
@@ -199,7 +202,7 @@ fn shadow_basic(shadow_screen_pos: vec3<f32>, world_pos: vec3<f32>, use_color: b
         shadow_screen_pos.xy,
         shadow_screen_pos.z
     );
-    if (!use_color) {
+    if (!use_color || shadow <= EPS) {
         return vec3<f32>(shadow);
     }
 
@@ -207,16 +210,16 @@ fn shadow_basic(shadow_screen_pos: vec3<f32>, world_pos: vec3<f32>, use_color: b
     let max_texel = vec2<i32>(shadow_res) - vec2<i32>(1);
     let texel = clamp(vec2<i32>(shadow_screen_pos.xy * vec2<f32>(shadow_res)), vec2<i32>(0), max_texel);
     let depth_t = textureLoad(shadow_map_translucent, texel, 0);
+    if (depth_t > shadow_screen_pos.z) {
+        return vec3<f32>(shadow);
+    }
     let sc = textureLoad(shadow_color, texel, 0);
-    let w = step(depth_t, shadow_screen_pos.z) * step(0.01, sc.a);
+    if (sc.a <= 0.01) {
+        return vec3<f32>(shadow);
+    }
     let water_ray_dist = abs(shadow_screen_pos.z - depth_t) * shadow_depth_span_blocks();
     var caustics_cache = -1.0;
-    let col = select(
-        vec3<f32>(1.0),
-        eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache),
-        w > 0.5
-    );
-    return shadow * col;
+    return shadow * eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache);
 }
 
 fn eval_shadow_pcf(
@@ -247,22 +250,24 @@ fn eval_shadow_pcf(
     var weight_sum = 0.0;
     var caustics_cache = -1.0;
 
-    // First 4 iterations + colored translucent shadow filtering
+    // First 4 iterations + colored translucent shadow filtering (skip uncached translucent loads when occluded)
     for (var i: i32 = 0; i < 4; i = i + 1) {
         let offset = vogel_disc_sample(i, step_count, dither * TAU) * filter_radius;
         let uv = shadow_clip_to_uv(shadow_clip_xy + offset);
-        shadow += textureSampleCompareLevel(shadow_map, shadow_sampler, uv, shadow_screen_pos.z);
+        let vis = textureSampleCompareLevel(shadow_map, shadow_sampler, uv, shadow_screen_pos.z);
+        shadow += vis;
 
-        if (use_color) {
+        if (use_color && vis > 0.0) {
             let uv_t = shadow_clip_to_uv(shadow_clip_xy_t + offset);
             let texel = clamp(vec2<i32>(uv_t * res_f), vec2<i32>(0), max_texel);
             let depth_t = textureLoad(shadow_map_translucent, texel, 0);
-            let sc = textureLoad(shadow_color, texel, 0);
-            let is_tinted = depth_t <= shadow_screen_pos_t.z && sc.a > 0.01;
             var tint_col = vec3<f32>(1.0);
-            if (is_tinted) {
-                let water_ray_dist = abs(shadow_screen_pos_t.z - depth_t) * shadow_depth_span_blocks();
-                tint_col = eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache);
+            if (depth_t <= shadow_screen_pos_t.z) {
+                let sc = textureLoad(shadow_color, texel, 0);
+                if (sc.a > 0.01) {
+                    let water_ray_dist = abs(shadow_screen_pos_t.z - depth_t) * shadow_depth_span_blocks();
+                    tint_col = eval_translucent_shadow_tint(sc, world_pos, water_ray_dist, &caustics_cache);
+                }
             }
             color_sum += tint_col;
             weight_sum += 1.0;
@@ -366,23 +371,28 @@ fn get_filtered_shadows(
             var map_all_lit = false;
 
             if (use_vps) {
-                let blocker = blocker_search(scene_pos, dither, sss_amount > EPS);
-                map_sss_depth = blocker.y;
-                if (NoL < 1e-3) {
+                if (NoL < 1e-3 && sss_amount <= EPS) {
                     map_sh = vec3<f32>(0.0);
                     map_blocked = true;
-                } else if (blocker.x < EPS) {
-                    map_sh = vec3<f32>(1.0);
-                    map_all_lit = true;
                 } else {
-                    let depth_span = shadow_depth_span_blocks();
-                    let dist_blocks = max0(shadow_screen_pos.z - blocker.x) * depth_span;
-                    let photon_dz = dist_blocks * (0.2 / 256.0);
-                    let photon_blocker_z = max(0.5 - photon_dz, 0.1);
-                    penumbra_size = 16.0 * shadow_penumbra_scale * photon_dz / photon_blocker_z;
-                    penumbra_size *= 5.0 - 4.0 * cloud_shadows_val;
-                    penumbra_size = min(penumbra_size, SHADOW_BLOCKER_SEARCH_RADIUS);
-                    penumbra_size *= rcp(max(frame.shadow_distance, 1.0));
+                    let blocker = blocker_search(scene_pos, dither, sss_amount > EPS);
+                    map_sss_depth = blocker.y;
+                    if (NoL < 1e-3) {
+                        map_sh = vec3<f32>(0.0);
+                        map_blocked = true;
+                    } else if (blocker.x < EPS) {
+                        map_sh = vec3<f32>(1.0);
+                        map_all_lit = true;
+                    } else {
+                        let depth_span = shadow_depth_span_blocks();
+                        let dist_blocks = max0(shadow_screen_pos.z - blocker.x) * depth_span;
+                        let photon_dz = dist_blocks * (0.2 / 256.0);
+                        let photon_blocker_z = max(0.5 - photon_dz, 0.1);
+                        penumbra_size = 16.0 * shadow_penumbra_scale * photon_dz / photon_blocker_z;
+                        penumbra_size *= 5.0 - 4.0 * cloud_shadows_val;
+                        penumbra_size = min(penumbra_size, SHADOW_BLOCKER_SEARCH_RADIUS);
+                        penumbra_size *= rcp(max(frame.shadow_distance, 1.0));
+                    }
                 }
             } else {
                 let pixel_size = rcp(max(frame.shadow_resolution, 1.0));

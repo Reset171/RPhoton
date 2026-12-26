@@ -120,11 +120,12 @@ fn raymarch_air_fog_vl(
                 let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
                 let depth1 = textureLoad(shadow_map, st, 0);
                 let vis = step(sz, depth1);
-                if (colored_shafts) {
+                if (colored_shafts && vis > 0.0) {
                     let depth0 = textureLoad(shadow_map_translucent, st, 0);
-                    let sc = textureLoad(shadow_color, st, 0);
-                    let cw = step(depth0, sz) * step(0.01, sc.a);
-                    sh_col = vis * mix(vec3<f32>(1.0), vl_translucent_shadow_tint(sc), cw);
+                    if (depth0 <= sz) {
+                        let sc = textureLoad(shadow_color, st, 0);
+                        sh_col = select(vec3<f32>(1.0), vl_translucent_shadow_tint(sc), sc.a > 0.01);
+                    }
                 } else {
                     sh_col = vec3<f32>(vis);
                 }
@@ -155,6 +156,9 @@ fn raymarch_air_fog_vl(
         light_sky_m += vis_scat * density.y;
 
         transmittance *= step_t;
+        if (max_of3(transmittance) < 0.01) {
+            break;
+        }
         world_pos += world_step;
         sh_pos += sh_step;
     }

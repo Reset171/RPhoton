@@ -16,6 +16,16 @@ fn compute(input: ComputeInput) {
         return;
     }
 
+    // 2x2 temporal checkerboard update (4x cheaper steady-state cost; full rebuild on resets/teleports)
+    let full_update = frame.reset_reasons != 0u || frame.frame_index == 0u || length_squared3(frame.camera_motion) > 1.0;
+    let phase = frame.frame_index & 3u;
+    let update_this = ((input.cell.x & 1u) == (phase & 1u))
+        && ((input.cell.y & 1u) == ((phase >> 1u) & 1u));
+    if (!full_update && !update_this) {
+        textureStore(cloud_shadow_map, texel, textureLoad(cloud_shadow_map_previous, texel, 0));
+        return;
+    }
+
     let uv = (vec2<f32>(f32(input.cell.x), f32(input.cell.y)) + vec2<f32>(0.5)) / vec2<f32>(512.0, 512.0);
     let params = unpack_clouds_parameters(
         frame_state_buf[FS_CLOUDS_0],

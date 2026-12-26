@@ -30,6 +30,14 @@ fn compute(input: ComputeInput) {
         return;
     }
 
+    // 2x2 temporal checkerboard update (keeps column 191 fresh every frame; full rebuild on resets)
+    let phase = frame.frame_index & 3u;
+    let update_this = ((x & 1u) == (phase & 1u)) && ((y & 1u) == ((phase >> 1u) & 1u));
+    if (frame.reset_reasons == 0u && frame.frame_index != 0u && !update_this) {
+        textureStore(sky_map, texel, textureLoad(sky_map_previous, texel, 0));
+        return;
+    }
+
     let uv = (vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(SKY_MAP_TEX_W, SKY_MAP_TEX_H);
     let ray_dir = sky_map_dir_from_uv(uv);
 

@@ -295,7 +295,7 @@ files = [
 ]
 dispatch = [512, 512, 1]
 workgroup = [8, 8, 1]
-reads = ["frame_state_buf"]
+reads = ["frame_state_buf", "cloud_shadow_map_previous"]
 writes = ["cloud_shadow_map"]
 
 [[before_world]]
@@ -314,7 +314,7 @@ files = [
 ]
 dispatch = [192, 108, 1]
 workgroup = [8, 8, 1]
-reads = ["frame_state_buf", "scattering_buf", "cloud_shadow_map"]
+reads = ["frame_state_buf", "scattering_buf", "cloud_shadow_map", "sky_map_previous"]
 writes = ["sky_map"]
 
 [[before_world]]
