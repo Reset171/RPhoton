@@ -86,11 +86,15 @@ fn raymarch_depth_buffer_revz(
 }
 
 fn get_sky_reflection(ray_dir: vec3<f32>, skylight: f32) -> vec3<f32> {
-    let uv = sky_map_uv_from_dir(ray_dir);
     if (frame.dimension == 0) {
+        if (skylight <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let uv = sky_map_uv_from_dir(ray_dir);
         let sky_falloff = pow12(linear_step(0.0, 0.75, skylight));
         return max0_3(bicubic_filter_tex(sky_map, linear_sampler, uv).rgb) * sky_falloff;
     }
+    let uv = sky_map_uv_from_dir(ray_dir);
     return max0_3(textureSampleLevel(sky_map, linear_sampler, uv, 0.0).rgb);
 }
 
@@ -119,11 +123,6 @@ fn trace_specular_ray(
     refinement_steps: i32,
     mip_level: f32
 ) -> vec3<f32> {
-    var sky_refl = vec3<f32>(0.0);
-    if (sky_reflections) {
-        sky_refl = get_sky_reflection(ray_dir, skylight);
-    }
-
     let rt_mode = select(RT_REFL_OFF, opt_rt_reflections_mode(), rt_is_active());
     if (rt_mode != RT_REFL_OFF) {
         let origin = rt_ray_origin(scene_pos, surf_normal);
@@ -131,7 +130,7 @@ fn trace_specular_ray(
         let layers = rt_layer_mask(rt_mode == RT_REFL_FULL, true);
         let hit = trace_layers(origin, ray_dir, reach, layers);
         if (hit.distance < 0.0) {
-            return sky_refl;
+            return select(vec3<f32>(0.0), get_sky_reflection(ray_dir, skylight), sky_reflections);
         }
 
         var rt_col: vec3<f32>;
@@ -144,6 +143,7 @@ fn trace_specular_ray(
             );
             rt_col = rt_eval_water_hit(hit, scene_pos, ray_dir, w_n, w_sky);
         } else {
+            let sky_refl = select(vec3<f32>(0.0), get_sky_reflection(ray_dir, skylight), sky_reflections);
             rt_col = rt_eval_traced_hit(hit, scene_pos, ray_dir, sky_refl);
         }
         if (mip_level > 0.5) {
@@ -181,11 +181,10 @@ fn trace_specular_ray(
         return rt_col;
     }
 
-    let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
-
     var hit_pos = vec3<f32>(0.0);
     var hit = false;
     if (opt_environment_reflections()) {
+        let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
         hit = raymarch_depth_buffer_revz(
             screen_pos,
             view_pos,
@@ -222,10 +221,13 @@ fn trace_specular_ray(
             }
         }
 
-        return mix(sky_refl, refl_working, border_att);
+        if (border_att >= 1.0 || !sky_reflections) {
+            return refl_working * border_att;
+        }
+        return mix(get_sky_reflection(ray_dir, skylight), refl_working, border_att);
     }
 
-    return sky_refl;
+    return select(vec3<f32>(0.0), get_sky_reflection(ray_dir, skylight), sky_reflections);
 }
 
 fn get_specular_reflections_post(
@@ -251,10 +253,6 @@ fn get_specular_reflections_post(
     var ssr_mult = ssr_mult_in;
     let alpha_sq = roughness * roughness;
 
-    let px_i = vec2<i32>(pixel_xy);
-    let blue_n = textureLoad(noise, px_i & vec2<i32>(511), 0).b;
-    let dither = r1_seed(i32(frame.frame_index), blue_n);
-
     let rough_pass = ssr_roughness_support && specular_mapping && !is_water && roughness > 0.05;
     if (!rough_pass && !ssr_roughness_support && roughness > 0.05) {
         f0 *= 1.0 - sqr(roughness);
@@ -264,6 +262,20 @@ fn get_specular_reflections_post(
     let raw_nv = clamp01(dot(normal, -world_dir));
     if (raw_nv <= 1e-3) {
         return vec3<f32>(0.0);
+    }
+
+    let ray_dir = reflect(world_dir, normal);
+    let NoL = dot(normal, ray_dir);
+    if (NoL < EPS) {
+        return vec3<f32>(0.0);
+    }
+
+    var dither = 0.0;
+    let use_rt_refl = rt_is_active() && opt_rt_reflections_mode() != RT_REFL_OFF;
+    if (!use_rt_refl && opt_environment_reflections()) {
+        let px_i = vec2<i32>(pixel_xy);
+        let blue_n = textureLoad(noise, px_i & vec2<i32>(511), 0).b;
+        dither = r1_seed(i32(frame.frame_index), blue_n);
     }
 
     let mip_level = select(0.0, min(8.0 * (1.0 - pow8(1.0 - roughness)), 5.0), rough_pass);
@@ -285,30 +297,25 @@ fn get_specular_reflections_post(
     // Rough surfaces sample the prefiltered mip pyramid (refl_m2/refl_m4) via a single deterministic
     // ray instead of per-frame stochastic GGX jitter, eliminating salt-and-pepper static on marble,
     // terrazzo, and brushed metals in both RT and non-RT SSR while keeping mirrors crisp.
-    let ray_dir = reflect(world_dir, normal);
-    let NoL = dot(normal, ray_dir);
-    var reflection = vec3<f32>(0.0);
-    if (NoL >= EPS) {
-        let steps = select(SSR_INTERSECTION_STEPS_SMOOTH, SSR_INTERSECTION_STEPS_ROUGH, rough_pass);
-        let radiance = trace_specular_ray(
-            screen_pos,
-            view_pos,
-            scene_pos,
-            normal,
-            ray_dir,
-            dither,
-            skylight,
-            steps,
-            SSR_REFINEMENT_STEPS,
-            mip_level
-        );
-        let brdf_weight = select(
-            1.0,
-            min(2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS), 1.0),
-            rough_pass
-        );
-        reflection = radiance * fresnel * brdf_weight;
-    }
+    let steps = select(SSR_INTERSECTION_STEPS_SMOOTH, SSR_INTERSECTION_STEPS_ROUGH, rough_pass);
+    let radiance = trace_specular_ray(
+        screen_pos,
+        view_pos,
+        scene_pos,
+        normal,
+        ray_dir,
+        dither,
+        skylight,
+        steps,
+        SSR_REFINEMENT_STEPS,
+        mip_level
+    );
+    let brdf_weight = select(
+        1.0,
+        min(2.0 * NoL * v2_smith_ggx(NoL, NoV, alpha_sq) / max(v1, EPS), 1.0),
+        rough_pass
+    );
+    var reflection = radiance * fresnel * brdf_weight;
 
     reflection *= bump_fade;
     if (!(reflection.x >= 0.0 && reflection.y >= 0.0 && reflection.z >= 0.0)) {

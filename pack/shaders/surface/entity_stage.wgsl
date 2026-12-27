@@ -128,10 +128,7 @@ fn entity(input: EntityInput) -> Surface {
 
     // Photon renders particles with #define NO_NORMAL (NoL = 1.0) so billboards never turn black facing away from sun.
     let NoL = select(dot(normal, frame.light_direction), 1.0, is_particle);
-    let NoV = clamp01(dot(normal, -world_dir));
     let LoV = dot(frame.light_direction, -world_dir);
-    let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
-    let LoH = LoV * half_norm + half_norm;
 
     let cloud_sh = get_cloud_shadows(scene_pos);
     var shadows_col = vec3<f32>(1.0);
@@ -185,7 +182,10 @@ fn entity(input: EntityInput) -> Surface {
     );
     color += hist.indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
-    if (frame.dimension != -1 && !is_particle) {
+    if (frame.dimension != -1 && !is_particle && NoL > EPS && max_of3(shadows_col) > 0.0 && cloud_sh > 0.0 && ao > 0.0) {
+        let NoV = clamp01(dot(normal, -world_dir));
+        let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
+        let LoH = LoV * half_norm + half_norm;
         let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;

@@ -9,7 +9,9 @@ var<private> REFL_GAUSS_OFF: array<f32, 5> = array<f32, 5>(
 );
 
 fn post(input: PostInput) -> vec4<f32> {
-    if (!reflections || !ssr_roughness_support || !specular_mapping || debug_view != 0u) {
+    let need_env_refl = opt_environment_reflections()
+        || (frame.has_ray_tracing == 1u && opt_rt_reflections_mode() != RT_REFL_OFF);
+    if (!need_env_refl || !ssr_roughness_support || !specular_mapping || debug_view != 0u) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let dims = vec2<f32>(textureDimensions(refl_m2, 0));

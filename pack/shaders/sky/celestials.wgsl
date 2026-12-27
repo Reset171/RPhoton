@@ -170,7 +170,7 @@ fn draw_rainbows(
     light_col: vec3<f32>,
     rainbow_amount: f32
 ) -> vec3<f32> {
-    if (!rainbows_on || rainbow_amount < EPS) {
+    if (!rainbows_on || rainbow_amount < EPS || view_dist <= 500.0 || dir_world.y <= 0.0) {
         return frag_color;
     }
     let angle = fast_acos(clamp01(-dot(dir_world, light_dir)));
@@ -212,6 +212,9 @@ fn draw_stars(ray_dir: vec3<f32>, galaxy_lum: f32, sun_dir_y: f32, time_sec: f32
     var thresh = 1.0 - 0.008 * STARS_COVERAGE;
     if (is_overworld) {
         thresh = 1.0 - 0.05 * STARS_COVERAGE * smoothstep(-0.2, 0.05, -sun_dir_y) - 0.5 * cube(galaxy_lum);
+    }
+    if (thresh >= 1.0 - 1e-6) {
+        return vec3<f32>(0.0);
     }
     let sgn_z = sign(ray_dir.z);
     let coord = (ray_dir.xy * rcp(abs(ray_dir.z) + length(ray_dir.xy)) + 41.21 * sgn_z) * 600.0;
@@ -278,13 +281,18 @@ fn get_celestial_dir(ray_dir: vec3<f32>, sun_dir: vec3<f32>) -> vec3<f32> {
 
 fn draw_sun(ray_dir: vec3<f32>, sun_dir: vec3<f32>, sun_color: vec3<f32>) -> vec3<f32> {
     let sun_rad = effective_sun_angular_radius();
-    let sun_lum = rcp(cone_angle_to_solid_angle(sun_rad));
     let nu = dot(ray_dir, sun_dir);
+    if (nu <= cos(sun_rad) - 1e-4) {
+        return vec3<f32>(0.0);
+    }
+    let sun_lum = rcp(cone_angle_to_solid_angle(sun_rad));
     let alpha = vec3<f32>(0.429, 0.522, 0.614);
     let center_to_edge = max0(sun_rad - fast_acos(clamp(nu, -1.0, 1.0)));
+    if (center_to_edge <= 0.0) {
+        return vec3<f32>(0.0);
+    }
     let limb = pow(vec3<f32>(max0(1.0 - sqr(1.0 - center_to_edge))), 0.5 * alpha);
-    let mask = select(0.0, 1.0, center_to_edge > 0.0);
-    return sun_lum * sun_color * mask * limb;
+    return sun_lum * sun_color * limb;
 }
 
 fn draw_moon(ray_dir: vec3<f32>, sun_dir: vec3<f32>, moon_dir: vec3<f32>, moon_phase: u32) -> vec4<f32> {
@@ -399,21 +407,31 @@ fn render_overworld_sky_composed(
     let rainbow_amount = frame_state_buf[FS_LIGHT_AMBIENT].w;
     let biome_cave = frame_state_buf[FS_BIOME_W1].z;
 
-    let celestial_dir = get_celestial_dir(ray_dir, frame.sun_direction);
+    let need_celestial_dir = galaxy_on || (include_celestials && stars_on && frame.sun_direction.y < 0.2);
     var sky = vec3<f32>(0.0);
-
-    let gal = draw_galaxy(celestial_dir, frame.sun_direction.y);
-    sky += gal.rgb;
-
-    if (include_celestials) {
-        sky += draw_stars(celestial_dir, gal.w, frame.sun_direction.y, frame.time, true);
-        sky += draw_sun(ray_dir, frame.sun_direction, sun_col);
-        let moon = draw_moon(ray_dir, frame.sun_direction, frame.moon_direction, frame.moon_phase);
-        sky *= 1.0 - moon.a;
-        sky += moon.rgb;
+    var gal = vec4<f32>(0.0);
+    var celestial_dir = ray_dir;
+    if (need_celestial_dir) {
+        celestial_dir = get_celestial_dir(ray_dir, frame.sun_direction);
+        gal = draw_galaxy(celestial_dir, frame.sun_direction.y);
+        sky += gal.rgb;
     }
 
-    sky *= atmosphere_transmittance(ray_dir.y, PLANET_RADIUS) * (1.0 - frame.rain);
+    if (include_celestials) {
+        if (stars_on && (frame.sun_direction.y < 0.2 || gal.w > 0.0)) {
+            sky += draw_stars(celestial_dir, gal.w, frame.sun_direction.y, frame.time, true);
+        }
+        sky += draw_sun(ray_dir, frame.sun_direction, sun_col);
+        let moon = draw_moon(ray_dir, frame.sun_direction, frame.moon_direction, frame.moon_phase);
+        if (moon.a > 0.0) {
+            sky *= 1.0 - moon.a;
+            sky += moon.rgb;
+        }
+    }
+
+    if (max_of3(sky) > 0.0) {
+        sky *= atmosphere_transmittance(ray_dir.y, PLANET_RADIUS) * (1.0 - frame.rain);
+    }
     sky += atmosphere;
 
     // Clouds, aurora, crepuscular rays (pre-blended transmittance + scattering)

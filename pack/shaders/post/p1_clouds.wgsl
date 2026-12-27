@@ -58,7 +58,6 @@ fn compute(input: ComputeInput) {
 
     let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
     let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
-    let sky_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
     let time_misc = frame_state_buf[FS_TIME_MISC];
     let aurora_bot_amt = frame_state_buf[FS_LIGHT_AURORA];
     let aurora_top = frame_state_buf[FS_LIGHT_AURORA_TOP].rgb;
@@ -70,80 +69,118 @@ fn compute(input: ComputeInput) {
         frame_state_buf[FS_CLOUDS_4]
     );
 
-    let clear_sky = atmosphere_scattering_sun_moon(
-        ray_dir,
-        sun_col,
-        frame.sun_direction,
-        moon_col,
-        frame.moon_direction,
-        time_misc.w,
-        frame.rain,
-        frame.moon_phase
-    );
+    // Exact geometric early-out before atmosphere LUT + cloud layers when looking below
+    // cloud shells (into ground/planet or terrain closer than the lowest cloud shell).
+    var need_clouds = true;
+    if (!blocky_clouds) {
+        let r_origin = ray_origin.y;
+        let planet_hit = intersect_sphere_ray(ray_origin, ray_dir, min(r_origin - 10.0, PLANET_RADIUS)).y >= 0.0;
+        let need_nlc = clouds_noctilucent
+            && params.noctilucent_amount >= EPS
+            && pulse(frame.sun_direction.y, -0.10, 0.1) >= EPS
+            && !(planet_hit && r_origin < CLOUDS_NOCTILUCENT_RADIUS);
+        if (distance_to_terrain > 0.0) {
+            // Congestus always skips terrain pixels; lowest cloud shell is cumulus.
+            let blocked_by_terrain = r_origin < CLOUDS_CUMULUS_RADIUS
+                && (planet_hit || distance_to_terrain < intersect_sphere_ray(ray_origin, ray_dir, CLOUDS_CUMULUS_RADIUS).y);
+            need_clouds = !blocked_by_terrain || need_nlc;
+        } else if (planet_hit) {
+            let has_congestus = clouds_cumulus_congestus && params.cumulus_congestus_blend > EPS;
+            let min_sky_r = select(CLOUDS_CUMULUS_RADIUS, CLOUDS_CONGESTUS_RADIUS, has_congestus);
+            need_clouds = r_origin >= min_sky_r || need_nlc;
+        }
+    }
+    let need_crep = crepuscular_rays_on && !blocky_clouds
+        && params.crepuscular_rays_amount >= EPS && distance_to_terrain <= 0.0;
+    let need_aurora = aurora_bot_amt.w >= 0.01 && ray_dir.y > 0.001;
+
+    let no_hit_dist = clamp(1e5 * rcp(clouds_scale), 0.0, 32000.0);
+    if (!need_clouds && !need_crep && !need_aurora) {
+        textureStore(clouds_raw, texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(clouds_raw_data, texel, vec4<f32>(no_hit_dist, 0.0, 0.0, 0.0));
+        return;
+    }
 
     var dither = textureLoad(noise, cb_pos & vec2<i32>(511), 0).b;
     dither = r1_seed(i32(frame.frame_index / 16u), dither);
 
     var clouds = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    var apparent_dist = 1e6;
+    var apparent_dist = no_hit_dist;
     var ambient_scat = 0.0;
 
-    if (blocky_clouds) {
-        let terrain_dist_blocks = select(
-            length(view_position(new_uv, depth_farthest)),
-            frame.render_distance,
-            depth_farthest == 0.0
-        );
-        let light_dither = interleaved_gradient_noise_t(vec2<f32>(cb_pos), frame.frame_index);
-        let res = raymarch_blocky_clouds(
-            frame.camera_position,
+    if (need_clouds) {
+        let sky_col = textureLoad(sky_map, vec2<i32>(191, 1), 0).rgb;
+        let clear_sky = atmosphere_scattering_sun_moon(
             ray_dir,
-            terrain_dist_blocks,
-            depth_farthest == 0.0,
-            clear_sky,
             sun_col,
+            frame.sun_direction,
             moon_col,
-            sky_col,
-            time_misc.x,
-            dither,
-            light_dither
+            frame.moon_direction,
+            time_misc.w,
+            frame.rain,
+            frame.moon_phase
         );
-        clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
-        apparent_dist = res.apparent_distance;
-        ambient_scat = res.scattering.w;
-    } else {
-        let res = draw_clouds(
-            ray_origin,
-            ray_dir,
-            clear_sky,
-            distance_to_terrain,
-            dither,
-            false,
-            sun_col,
-            moon_col,
-            sky_col,
-            params
-        );
-        clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
-        apparent_dist = res.apparent_distance * rcp(clouds_scale);
-        ambient_scat = res.scattering.w;
+        if (blocky_clouds) {
+            let terrain_dist_blocks = select(
+                length(view_position(new_uv, depth_farthest)),
+                frame.render_distance,
+                depth_farthest == 0.0
+            );
+            let light_dither = interleaved_gradient_noise_t(vec2<f32>(cb_pos), frame.frame_index);
+            let res = raymarch_blocky_clouds(
+                frame.camera_position,
+                ray_dir,
+                terrain_dist_blocks,
+                depth_farthest == 0.0,
+                clear_sky,
+                sun_col,
+                moon_col,
+                sky_col,
+                time_misc.x,
+                dither,
+                light_dither
+            );
+            clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
+            apparent_dist = res.apparent_distance;
+            ambient_scat = res.scattering.w;
+        } else {
+            let res = draw_clouds(
+                ray_origin,
+                ray_dir,
+                clear_sky,
+                distance_to_terrain,
+                dither,
+                false,
+                sun_col,
+                moon_col,
+                sky_col,
+                params
+            );
+            clouds = vec4<f32>(res.scattering.rgb, res.transmittance);
+            apparent_dist = res.apparent_distance * rcp(clouds_scale);
+            ambient_scat = res.scattering.w;
+        }
     }
 
     // Crepuscular rays
-    let crep = draw_crepuscular_rays(
-        ray_dir,
-        distance_to_terrain > 0.0,
-        dither,
-        sun_col,
-        moon_col,
-        params
-    );
-    clouds *= crep.w;
-    clouds = vec4<f32>(clouds.rgb + crep.rgb, clouds.w);
+    if (need_crep) {
+        let crep = draw_crepuscular_rays(
+            ray_dir,
+            false,
+            dither,
+            sun_col,
+            moon_col,
+            params
+        );
+        clouds *= crep.w;
+        clouds = vec4<f32>(clouds.rgb + crep.rgb, clouds.w);
+    }
 
     // Aurora
-    let aurora = draw_aurora(ray_dir, dither, aurora_bot_amt.w, aurora_bot_amt.rgb, aurora_top, frame.time);
-    clouds = vec4<f32>(clouds.rgb + aurora * clouds.w, clouds.w);
+    if (need_aurora) {
+        let aurora = draw_aurora(ray_dir, dither, aurora_bot_amt.w, aurora_bot_amt.rgb, aurora_top, frame.time);
+        clouds = vec4<f32>(clouds.rgb + aurora * clouds.w, clouds.w);
+    }
 
     // Sanitize against NaN/Inf before writing into temporal pipeline
     let safe_rgb = clamp(clouds.rgb, vec3<f32>(0.0), vec3<f32>(65000.0));

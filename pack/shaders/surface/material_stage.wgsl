@@ -532,11 +532,8 @@ fn material(input: MaterialInput) -> Surface {
     }
 
     // Vanilla AO (1:1 with Photon gbuffers_all_solid.{vsh,fsh}: disabled on leaves, lifted when shader AO is on)
-    if (vanilla_ao && !input.translucent) {
-        var vao = select(pow(clamp01(input.ao), 1.0 / 2.2), 1.0, input.ao < 0.00631);
-        if (input.material == MAT_LEAVES) {
-            vao = 1.0;
-        }
+    if (vanilla_ao && input.material != MAT_LEAVES && input.ao >= 0.00631 && input.ao < 0.999999) {
+        let vao = pow(clamp01(input.ao), 1.0 / 2.2);
         let ao_active = opt_shader_ao() != AO_MODE_NONE;
         let vao_str = select(1.0, 0.9, ao_active) * VANILLA_AO_INTENSITY;
         let vao_lift = select(0.0, 0.5 * (1.0 - ((1.0 - VANILLA_AO_INTENSITY) * 0.5)), ao_active);
@@ -577,22 +574,24 @@ fn material(input: MaterialInput) -> Surface {
     }
 
     // Rain puddles on solid upward-facing Overworld terrain
-    if (frame.dimension == 0 && !input.translucent) {
-        let may_rain = frame_state_buf[FS_BIOME_MISC].x;
+    if (frame.dimension == 0 && rain_puddles) {
         let wetness_eff = frame_state_buf[FS_WEATHER_STATE].w;
-        let _puddle = apply_rain_puddles(
-            world_pos,
-            scene_pos,
-            flat_normal,
-            light_levels,
-            input.material,
-            wetness_eff,
-            frame.rain,
-            may_rain,
-            frame.time,
-            &normal,
-            &mat
-        );
+        if (wetness_eff > EPS) {
+            let may_rain = frame_state_buf[FS_BIOME_MISC].x;
+            let _puddle = apply_rain_puddles(
+                world_pos,
+                scene_pos,
+                flat_normal,
+                light_levels,
+                input.material,
+                wetness_eff,
+                frame.rain,
+                may_rain,
+                frame.time,
+                &normal,
+                &mat
+            );
+        }
     }
 
     // Temporally accumulated GTAO / SSAO / RT AO + Indirect GI + SHADOW_SSRT
@@ -601,10 +600,7 @@ fn material(input: MaterialInput) -> Surface {
 
     // Lighting dot products
     let NoL = dot(normal, frame.light_direction);
-    let NoV = clamp01(dot(normal, -world_dir));
     let LoV = dot(frame.light_direction, -world_dir);
-    let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
-    let LoH = LoV * half_norm + half_norm;
 
     // Cloud shadows & direct shadows (Overworld & End)
     let cloud_sh = get_cloud_shadows(scene_pos);
@@ -642,7 +638,10 @@ fn material(input: MaterialInput) -> Surface {
     color += hist.indirect_gi * mat.albedo * select(1.0, 0.5, mat.is_metal);
 
     // Specular highlight
-    if (frame.dimension != -1) {
+    if (frame.dimension != -1 && NoL > EPS && max_of3(shadows_col) > 0.0 && cloud_sh > 0.0 && ao > 0.0) {
+        let NoV = clamp01(dot(normal, -world_dir));
+        let half_norm = inverseSqrt(max(2.0 * LoV + 2.0, EPS));
+        let LoH = LoV * half_norm + half_norm;
         let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
         let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
         let skip_new_moon = is_night && (frame.moon_phase & 7u) == 4u;

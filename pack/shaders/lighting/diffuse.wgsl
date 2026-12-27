@@ -131,12 +131,16 @@ fn get_block_lighting(
     );
     let mc_blocklight = (bl_falloff * directional_lighting) * (BLOCKLIGHT_SCALE * bl_color);
 
+    var dark_mul = 1.0;
+    if (frame.darkness_factor > 0.0) {
+        dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
+    }
+
     if (!opt_colored_lights() && !opt_rt_block_lights()) {
         var out_bl = mc_blocklight;
         if (handheld_lighting) {
             let dyn_working = rec709_to_working(max0_3(colored_light_in));
             if (max_of3(dyn_working) > EPS) {
-                let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
                 out_bl += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting * dark_mul);
             }
         }
@@ -151,18 +155,19 @@ fn get_block_lighting(
     }
 
     // Tier 1: Horizon [[lights]] 3D grid + [[particle_lights]] / held dynamic colored light
-    // Calibrated against Photon 3D LPV floodfill with per-level compensation in [[lights]].
-    let grid_sample = block_light_color(scene_pos + flat_normal * 0.5);
-    let grid_working = rec709_to_working(max0_3(grid_sample.rgb));
-    let dyn_working = rec709_to_working(max0_3(colored_light_in));
-    let grid_weight = smoothstep(0.0, 0.06, grid_sample.a);
-
+    // Skip 3D grid lookup when vanilla blocklight == 0 (occ == 0 & mc_blocklight == 0 -> bit-exact).
     var lpv_blocklight = vec3<f32>(0.0);
-    if (grid_weight > EPS) {
-        let occ = smoothstep(0.0, 0.125, light_levels.x);
-        let density_boost = 1.0 + 0.45 * clamp01(grid_sample.a);
-        let lpv_decay = 7.0 * density_boost * exp(-5.0 * (1.0 - light_levels.x)) * occ;
-        lpv_blocklight = grid_working * (lpv_decay * ao * directional_lighting * blocklight_i);
+    var grid_weight = 0.0;
+    if (light_levels.x > 0.0) {
+        let grid_sample = block_light_color(scene_pos + flat_normal * 0.5);
+        grid_weight = smoothstep(0.0, 0.06, grid_sample.a);
+        if (grid_weight > EPS) {
+            let grid_working = rec709_to_working(max0_3(grid_sample.rgb));
+            let occ = smoothstep(0.0, 0.125, light_levels.x);
+            let density_boost = 1.0 + 0.45 * clamp01(grid_sample.a);
+            let lpv_decay = 7.0 * density_boost * exp(-5.0 * (1.0 - light_levels.x)) * occ;
+            lpv_blocklight = grid_working * (lpv_decay * ao * directional_lighting * blocklight_i);
+        }
     }
 
     // Tier 2 (Custom RT Block Lights / Ultra + hardware RT): hardware-accelerated occlusion against solid walls.
@@ -218,13 +223,17 @@ fn get_block_lighting(
 
     // Keep linear mc_blocklight fallback only where neither the [[lights]] grid nor RT covered the cell
     // (e.g. modded lamps absent from [[lights]]) so colored lamps stay saturated without orange bleed.
-    lpv_blocklight = mix(mc_blocklight, lpv_blocklight, max(grid_weight, select(0.0, 1.0, rt_used)));
-
-    if (handheld_lighting && max_of3(dyn_working) > EPS) {
-        lpv_blocklight += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting);
+    if (light_levels.x > 0.0) {
+        lpv_blocklight = mix(mc_blocklight, lpv_blocklight, max(grid_weight, select(0.0, 1.0, rt_used)));
     }
 
-    let dark_mul = mix(1.0, dampen(abs(cos(2.0 * frame.time))) * 0.67 + 0.2, frame.darkness_factor) * 0.75 + 0.25;
+    if (handheld_lighting) {
+        let dyn_working = rec709_to_working(max0_3(colored_light_in));
+        if (max_of3(dyn_working) > EPS) {
+            lpv_blocklight += dyn_working * (BLOCKLIGHT_SCALE * 0.65 * blocklight_i * ao * directional_lighting);
+        }
+    }
+
     lpv_blocklight *= dark_mul;
     let dyn_lights = eval_dynamic_lights(scene_pos, flat_normal, bl_color, ao, directional_lighting);
     lpv_blocklight += dyn_lights;
@@ -242,6 +251,9 @@ fn get_sky_lighting(
     directional_lighting: f32
 ) -> vec3<f32> {
     let is_overworld = frame.dimension == 0;
+    if (is_overworld && light_levels.y <= 0.0) {
+        return vec3<f32>(0.0);
+    }
     var skylight = vec3<f32>(0.0);
     var skylight_up = vec3<f32>(0.0);
 
@@ -307,11 +319,14 @@ fn get_diffuse_lighting(
                 lift(max0(NoL), 0.25 * rcp(max(shading_strength, 0.01)))
                 * (1.0 - 0.5 * mat.sss_amount)
             );
-            let bounced = 0.033 * (vec3<f32>(1.0) - shadows_col) * (1.0 - 0.1 * max0(normal.y))
+            var bounced = vec3<f32>(0.0);
+            if (min_of3(shadows_col) < 1.0 && light_levels.y > 0.0) {
+                bounced = 0.033 * (vec3<f32>(1.0) - shadows_col) * (1.0 - 0.1 * max0(normal.y))
                         * pow1d5(ao + EPS) * pow4(light_levels.y) * BOUNCED_LIGHT_I;
+            }
 
             var sss = vec3<f32>(0.0);
-            if (!sss_blocked) {
+            if (!sss_blocked && mat.sss_amount >= EPS) {
                 if (use_vps) {
                     sss = sss_approx_vps(
                         mat.albedo,
@@ -331,13 +346,12 @@ fn get_diffuse_lighting(
                         sss_intensity
                     );
                 }
+                sss *= mix(
+                    1.0,
+                    (ao + PI * ambient_sss) * (clamp01(NoL) * 0.8 + 0.2),
+                    clamp01(shadow_distance_fade)
+                );
             }
-
-            sss *= mix(
-                1.0,
-                (ao + PI * ambient_sss) * (clamp01(NoL) * 0.8 + 0.2),
-                clamp01(shadow_distance_fade)
-            );
 
             if (ao_in_sunlight) {
                 diffuse *= sqr(ao);

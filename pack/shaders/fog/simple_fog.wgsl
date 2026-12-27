@@ -37,20 +37,24 @@ fn eval_common_fog(
 
     var fog = vec4<f32>(0.0, 0.0, 0.0, 1.0);
 
-    let lava_f = spherical_fog(view_dist, 0.33, select(0.0, 1.0, eye_in == 2u));
-    fog = vec4<f32>(fog.rgb + LAVA_FOG_COLOR - LAVA_FOG_COLOR * lava_f, fog.a * lava_f);
-
-    let snow_f = spherical_fog(view_dist, 0.5, select(0.0, 1.0, eye_in == 3u));
-    fog = vec4<f32>(fog.rgb + SNOW_FOG_COLOR - SNOW_FOG_COLOR * snow_f, fog.a * snow_f);
-
-    fog *= mix(1.0, spherical_fog(view_dist, 2.0, blindness), blindness);
-    fog *= mix(1.0, spherical_fog(view_dist, 8.0, darkness * 2.0), darkness);
-
-    if (dimension == 0 && cave_fog) {
-        let cf = spherical_fog(view_dist, 1.0, 0.0033 * biome_cave * select(1.0, 0.0, is_sky));
+    if (eye_in == 2u) {
+        let lava_f = spherical_fog(view_dist, 0.33, 1.0);
+        fog = vec4<f32>(fog.rgb + LAVA_FOG_COLOR - LAVA_FOG_COLOR * lava_f, fog.a * lava_f);
+    }
+    if (eye_in == 3u) {
+        let snow_f = spherical_fog(view_dist, 0.5, 1.0);
+        fog = vec4<f32>(fog.rgb + SNOW_FOG_COLOR - SNOW_FOG_COLOR * snow_f, fog.a * snow_f);
+    }
+    if (blindness > 0.0) {
+        fog *= mix(1.0, spherical_fog(view_dist, 2.0, blindness), blindness);
+    }
+    if (darkness > 0.0) {
+        fog *= mix(1.0, spherical_fog(view_dist, 8.0, darkness * 2.0), darkness);
+    }
+    if (dimension == 0 && cave_fog && !is_sky && biome_cave > 0.0) {
+        let cf = spherical_fog(view_dist, 1.0, 0.0033 * biome_cave);
         fog = vec4<f32>(fog.rgb + CAVE_FOG_COLOR - CAVE_FOG_COLOR * cf, fog.a * cf);
     }
-
     if (dimension == -1) {
         let nf = spherical_fog(view_dist, 0.0, 0.01 * nether_fog_intensity);
         fog = vec4<f32>(fog.rgb + nether_ambient - nether_ambient * nf, fog.a * nf);
@@ -68,12 +72,21 @@ fn eval_common_fog_alpha(
     biome_cave: f32,
     dimension: i32
 ) -> f32 {
-    var a = spherical_fog(view_dist, 0.33, select(0.0, 1.0, eye_in == 2u));
-    a *= spherical_fog(view_dist, 0.5, select(0.0, 1.0, eye_in == 3u));
-    a *= mix(1.0, spherical_fog(view_dist, 2.0, blindness), blindness);
-    a *= mix(1.0, spherical_fog(view_dist, 8.0, darkness * 2.0), darkness);
-    if (dimension == 0 && cave_fog) {
-        a *= spherical_fog(view_dist, 1.0, 0.0033 * biome_cave * select(1.0, 0.0, is_sky));
+    var a = 1.0;
+    if (eye_in == 2u) {
+        a *= spherical_fog(view_dist, 0.33, 1.0);
+    }
+    if (eye_in == 3u) {
+        a *= spherical_fog(view_dist, 0.5, 1.0);
+    }
+    if (blindness > 0.0) {
+        a *= mix(1.0, spherical_fog(view_dist, 2.0, blindness), blindness);
+    }
+    if (darkness > 0.0) {
+        a *= mix(1.0, spherical_fog(view_dist, 8.0, darkness * 2.0), darkness);
+    }
+    if (dimension == 0 && cave_fog && !is_sky && biome_cave > 0.0) {
+        a *= spherical_fog(view_dist, 1.0, 0.0033 * biome_cave);
     }
     if (dimension == -1) {
         a *= spherical_fog(view_dist, 0.0, 0.01 * nether_fog_intensity);

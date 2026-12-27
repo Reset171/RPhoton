@@ -113,21 +113,23 @@ fn raymarch_air_fog_vl(
     for (var i: u32 = 0u; i < step_count; i = i + 1u) {
         var sh_col = vec3<f32>(1.0);
         if (has_sh) {
-            let suv = vl_shadow_clip_to_uv(sh_pos.xy);
             let sz = sh_pos.z;
-            let in_sh = all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0)) && sz >= 0.0 && sz <= 1.0;
-            if (in_sh) {
-                let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
-                let depth1 = textureLoad(shadow_map, st, 0);
-                let vis = step(sz, depth1);
-                if (colored_shafts && vis > 0.0) {
-                    let depth0 = textureLoad(shadow_map_translucent, st, 0);
-                    if (depth0 <= sz) {
-                        let sc = textureLoad(shadow_color, st, 0);
-                        sh_col = select(vec3<f32>(1.0), vl_translucent_shadow_tint(sc), sc.a > 0.01);
+            if (sz >= 0.0 && sz <= 1.0) {
+                let suv = vl_shadow_clip_to_uv(sh_pos.xy);
+                let in_sh = all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0));
+                if (in_sh) {
+                    let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
+                    let depth1 = textureLoad(shadow_map, st, 0);
+                    let vis = step(sz, depth1);
+                    if (colored_shafts && vis > 0.0) {
+                        let depth0 = textureLoad(shadow_map_translucent, st, 0);
+                        if (depth0 <= sz) {
+                            let sc = textureLoad(shadow_color, st, 0);
+                            sh_col = select(vec3<f32>(1.0), vl_translucent_shadow_tint(sc), sc.a > 0.01);
+                        }
+                    } else {
+                        sh_col = vec3<f32>(vis);
                     }
-                } else {
-                    sh_col = vec3<f32>(vis);
                 }
             }
         }
@@ -244,6 +246,11 @@ fn raymarch_water_fog_vl(
     let sh_dims_f = vec2<f32>(sh_dims);
     let sh_max_t = sh_dims - vec2<i32>(1);
 
+    let wp0 = 0.7 * henyey_greenstein_phase(LoV, 0.5) + 0.3 * ISOTROPIC_PHASE;
+    let wp1 = 0.7 * henyey_greenstein_phase(LoV, 0.25) + 0.3 * ISOTROPIC_PHASE;
+    let wp2 = 0.7 * henyey_greenstein_phase(LoV, 0.125) + 0.3 * ISOTROPIC_PHASE;
+    let wp3 = 0.7 * henyey_greenstein_phase(LoV, 0.0625) + 0.3 * ISOTROPIC_PHASE;
+
     var scattering = vec3<f32>(0.0);
     var transmittance = vec3<f32>(1.0);
 
@@ -253,16 +260,17 @@ fn raymarch_water_fog_vl(
         var dist_sky = 15.0 - 15.0 * frame.eye_light_smooth.y + max0(frame.camera_position.y - world_pos.y);
 
         if (has_sh) {
-            let suv = vl_shadow_clip_to_uv(sh_pos.xy);
             let sz = sh_pos.z;
-            let in_sh = all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0)) && sz >= 0.0 && sz <= 1.0;
-            if (in_sh) {
-                let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
-                let depth0 = textureLoad(shadow_map_translucent, st, 0);
-                let depth1 = textureLoad(shadow_map, st, 0);
-                sh_vis = step(sz, depth1);
-                dist_traveled = 0.5 * abs(depth0 - sz) * depth_span;
-                dist_sky = min(dist_traveled * max0(frame.light_direction.y), dist_sky);
+            if (sz >= 0.0 && sz <= 1.0) {
+                let suv = vl_shadow_clip_to_uv(sh_pos.xy);
+                if (all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0))) {
+                    let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
+                    let depth0 = textureLoad(shadow_map_translucent, st, 0);
+                    let depth1 = textureLoad(shadow_map, st, 0);
+                    sh_vis = step(sz, depth1);
+                    dist_traveled = 0.5 * abs(depth0 - sz) * depth_span;
+                    dist_sky = min(dist_traveled * max0(frame.light_direction.y), dist_sky);
+                }
             }
         }
 
@@ -273,17 +281,16 @@ fn raymarch_water_fog_vl(
         caustics += 0.33 * textureSampleLevel(noise, noise_sampler, (caustics_pos + CAUSTICS_DIR_1 * t) * 0.04, 0.0).y;
         caustics = linear_step(0.4, 0.5, caustics) + 0.15;
 
-        var aniso = 1.0;
-        var scat_amt = 1.0;
-        for (var j: i32 = 0; j < 4; j = j + 1) {
-            let mie_phase = 0.7 * henyey_greenstein_phase(LoV, 0.5 * aniso) + 0.3 * ISOTROPIC_PHASE;
-            scattering += light_col * caustics * mie_phase * light_t * transmittance * scat_amt;
-            scattering += ambient_col * ISOTROPIC_PHASE * transmittance * scat_amt * sky_t;
-            aniso *= 0.5;
-            scat_amt *= 0.5;
-            light_t = sqrt(max0_3(light_t));
-            sky_t = sqrt(max0_3(sky_t));
-        }
+        let lc = light_col * caustics * transmittance;
+        let ac = ambient_col * (ISOTROPIC_PHASE * transmittance);
+        let lt1 = sqrt(max0_3(light_t));
+        let st1 = sqrt(max0_3(sky_t));
+        let lt2 = sqrt(max0_3(lt1));
+        let st2 = sqrt(max0_3(st1));
+        let lt3 = sqrt(max0_3(lt2));
+        let st3 = sqrt(max0_3(st2));
+        scattering += lc * (wp0 * light_t + 0.5 * wp1 * lt1 + 0.25 * wp2 * lt2 + 0.125 * wp3 * lt3);
+        scattering += ac * (sky_t + 0.5 * st1 + 0.25 * st2 + 0.125 * st3);
 
         transmittance *= step_trans;
         world_pos += world_step;
@@ -363,17 +370,26 @@ fn raymarch_end_fog_vl(
     let sh_dims_f = vec2<f32>(sh_dims);
     let sh_max_t = sh_dims - vec2<i32>(1);
 
+    let end_sun_phase = (0.7 * henyey_greenstein_phase(LoV, 0.5) + 0.3 * ISOTROPIC_PHASE)
+        + 0.5 * (0.7 * henyey_greenstein_phase(LoV, 0.25) + 0.3 * ISOTROPIC_PHASE)
+        + 0.25 * (0.7 * henyey_greenstein_phase(LoV, 0.125) + 0.3 * ISOTROPIC_PHASE)
+        + 0.125 * (0.7 * henyey_greenstein_phase(LoV, 0.0625) + 0.3 * ISOTROPIC_PHASE);
+    let end_sun_term = light_col * end_sun_phase;
+    let end_amb_term = ambient_col * (1.875 * ISOTROPIC_PHASE);
+
     var scattering = vec3<f32>(0.0);
     var transmittance = vec3<f32>(1.0);
 
     for (var i: u32 = 0u; i < step_count; i = i + 1u) {
         var sh_vis = 1.0;
         if (has_sh) {
-            let suv = vl_shadow_clip_to_uv(sh_pos.xy);
             let sz = sh_pos.z;
-            if (all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0)) && sz >= 0.0 && sz <= 1.0) {
-                let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
-                sh_vis = step(sz, textureLoad(shadow_map, st, 0));
+            if (sz >= 0.0 && sz <= 1.0) {
+                let suv = vl_shadow_clip_to_uv(sh_pos.xy);
+                if (all(suv >= vec2<f32>(0.0)) && all(suv <= vec2<f32>(1.0))) {
+                    let st = clamp(vec2<i32>(suv * sh_dims_f), vec2<i32>(0), sh_max_t);
+                    sh_vis = step(sz, textureLoad(shadow_map, st, 0));
+                }
             }
         }
 
@@ -383,15 +399,7 @@ fn raymarch_end_fog_vl(
         let step_tf = (vec3<f32>(1.0) - step_t) / max(step_od, vec3<f32>(EPS));
         let vis_scat = step_tf * transmittance;
 
-        var aniso = 1.0;
-        var scat_amt = 1.0;
-        for (var j: i32 = 0; j < 4; j = j + 1) {
-            let mie_phase = 0.7 * henyey_greenstein_phase(LoV, 0.5 * aniso) + 0.3 * ISOTROPIC_PHASE;
-            scattering += dens * light_col * mie_phase * sh_vis * vis_scat * scat_amt;
-            scattering += dens * ambient_col * ISOTROPIC_PHASE * vis_scat * scat_amt;
-            aniso *= 0.5;
-            scat_amt *= 0.5;
-        }
+        scattering += (end_sun_term * sh_vis + end_amb_term) * (dens * vis_scat);
 
         if (end_glow) {
             scattering += 4.0 * end_fog_emission_vl(world_pos) * step_length * transmittance;
@@ -430,11 +438,13 @@ fn compute(input: ComputeInput) {
     let depth0 = textureLoad(scene_depth, view_texel, 0);
     let is_sky = depth0 <= 0.0;
 
-    let bg_surf = bitcast<vec4<f32>>(textureLoad(scene_surface, view_texel, 0));
     var skylight = 1.0;
-    // scene_surface layout: x=normal, y=smoothness, z=packed data ([1.0, 2.0)), w=depth
-    if (bg_surf.w > 0.0 && bg_surf.z >= 1.0 && bg_surf.z < 2.0) {
-        skylight = unpack_surface_data(bg_surf.z).light_levels.y;
+    if (!is_sky && frame.dimension == 0 && frame.eye_in == 0u && opt_vl_fog()) {
+        let bg_surf = bitcast<vec4<f32>>(textureLoad(scene_surface, view_texel, 0));
+        // scene_surface layout: x=normal, y=smoothness, z=packed data ([1.0, 2.0)), w=depth
+        if (bg_surf.w > 0.0 && bg_surf.z >= 1.0 && bg_surf.z < 2.0) {
+            skylight = unpack_surface_data(bg_surf.z).light_levels.y;
+        }
     }
 
     let world_start = frame.camera_position;
@@ -490,26 +500,14 @@ fn compute(input: ComputeInput) {
                 frame_state_buf[FS_FOG_MIE_SCAT],
                 frame_state_buf[FS_FOG_MIE_EXT]
             );
-            let af = air_fog_analytic(
-                world_start,
-                world_end,
-                is_sky,
-                frame.eye_light_smooth.y,
-                frame.eye_light_smooth.y,
-                1.0,
-                frame.render_distance,
-                fog_params,
-                frame.light_direction,
-                frame.sun_direction.y,
-                light_col,
-                ambient_col,
-                frame.rain,
-                frame.blindness,
-                frame.darkness_factor,
-                sea_level,
-                overworld_fog_intensity
-            );
-            bf_alpha = clamp01(dot(af.transmittance, LUMINANCE_REC2020));
+            let diff = world_end - world_start;
+            let raw_len = length(diff);
+            let r_dir = select(vec3<f32>(0.0, 1.0, 0.0), diff * rcp(raw_len), raw_len > EPS);
+            let r_len = select(raw_len, frame.render_distance, is_sky);
+            let airmass = air_fog_analytic_airmass(world_start, r_dir, r_len, sea_level, overworld_fog_intensity);
+            let od = fog_params.rayleigh_scattering_coeff * airmass.x
+                + fog_params.mie_extinction_coeff * airmass.y;
+            bf_alpha = clamp01(dot(exp(-od), LUMINANCE_REC2020));
         }
         textureStore(vl_scat, fog_texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         textureStore(vl_trans, fog_texel, vec4<f32>(1.0, 1.0, 1.0, bf_alpha));

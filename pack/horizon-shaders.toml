@@ -378,6 +378,7 @@ writes = ["ao_history", "ao_meta"]
 name = "RT GI À-Trous pass 1 (stride 1)"
 file = "shaders/post/p3b_ao_atrous_s1.wgsl"
 files = ["shaders/post/ao_atrous_common.wgsl"]
+option = "rt_gi_mode"
 output = "bloom_0"
 scale = 0.5
 reads = ["ao_history", "ao_meta"]
@@ -386,6 +387,7 @@ reads = ["ao_history", "ao_meta"]
 name = "RT GI À-Trous pass 2 (stride 2)"
 file = "shaders/post/p3c_ao_atrous_s2.wgsl"
 files = ["shaders/post/ao_atrous_common.wgsl"]
+option = "rt_gi_mode"
 output = "ao_history"
 reads = ["ao_meta"]
 
@@ -393,6 +395,7 @@ reads = ["ao_meta"]
 name = "RT GI À-Trous pass 3 (stride 4)"
 file = "shaders/post/p3d_ao_atrous_s4.wgsl"
 files = ["shaders/post/ao_atrous_common.wgsl"]
+option = "rt_gi_mode"
 output = "bloom_0"
 scale = 0.5
 reads = ["ao_history", "ao_meta"]
@@ -401,6 +404,7 @@ reads = ["ao_history", "ao_meta"]
 name = "RT GI À-Trous pass 4 (stride 1 polish)"
 file = "shaders/post/p3e_ao_atrous_s1_final.wgsl"
 files = ["shaders/post/ao_atrous_common.wgsl"]
+option = "rt_gi_mode"
 output = "ao_history"
 reads = ["ao_meta"]
 
@@ -422,18 +426,21 @@ writes = ["vl_scat", "vl_trans"]
 name = "Specular prefilter mip2 downsample"
 file = "shaders/post/p4b_refl_m2.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "ssr_roughness_support"
 output = "refl_m2"
 scale = 0.25
 
 [[post]]
 name = "Specular prefilter horizontal blur"
 file = "shaders/post/p4c_refl_blur_h.wgsl"
+option = "ssr_roughness_support"
 output = "refl_tmp"
 scale = 0.25
 
 [[post]]
 name = "Specular prefilter vertical blur"
 file = "shaders/post/p4d_refl_blur_v.wgsl"
+option = "ssr_roughness_support"
 output = "refl_m4"
 scale = 0.25
 
@@ -471,6 +478,7 @@ writes = ["taa_history"]
 name = "Bloom tile 0 downsample"
 file = "shaders/post/p8_bloom_t0.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_0"
 scale = 0.5
 reads = ["taa_history"]
@@ -479,12 +487,14 @@ reads = ["taa_history"]
 name = "Bloom tile 1 downsample"
 file = "shaders/post/p9_bloom_d1.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 
 [[post]]
 name = "Bloom tile 2 downsample & T1 H-blur"
 file = "shaders/post/p10_bloom_d2_h1.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_b"
 reads = ["bloom_a"]
 
@@ -492,6 +502,7 @@ reads = ["bloom_a"]
 name = "Bloom tile 3 downsample, T1 V-blur & T2 H-blur"
 file = "shaders/post/p11_bloom_d3_v1_h2.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 reads = ["bloom_b"]
 
@@ -499,6 +510,7 @@ reads = ["bloom_b"]
 name = "Bloom tile 4 downsample, T2 V-blur & T3 H-blur"
 file = "shaders/post/p12_bloom_d4_v2_h3.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_b"
 reads = ["bloom_a"]
 
@@ -506,6 +518,7 @@ reads = ["bloom_a"]
 name = "Bloom tile 5 downsample, T3 V-blur & T4 H-blur"
 file = "shaders/post/p13_bloom_d5_v3_h4.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 reads = ["bloom_b"]
 
@@ -523,6 +536,7 @@ writes = ["frame_state_buf"]
 name = "Bloom T4 V-blur & T5 H-blur"
 file = "shaders/post/p14_bloom_v4_h5.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_b"
 reads = ["bloom_a"]
 
@@ -530,6 +544,7 @@ reads = ["bloom_a"]
 name = "Bloom T5 V-blur"
 file = "shaders/post/p14b_bloom_v5.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 reads = ["bloom_b"]
 
@@ -537,6 +552,7 @@ reads = ["bloom_b"]
 name = "Bloom upsample T5 -> T4"
 file = "shaders/post/p15_bloom_u4.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_b"
 reads = ["bloom_a"]
 
@@ -544,6 +560,7 @@ reads = ["bloom_a"]
 name = "Bloom upsample T4 -> T3"
 file = "shaders/post/p16_bloom_u3.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 reads = ["bloom_b"]
 
@@ -551,6 +568,7 @@ reads = ["bloom_b"]
 name = "Bloom upsample T3 -> T2"
 file = "shaders/post/p17_bloom_u2.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_b"
 reads = ["bloom_a"]
 
@@ -558,6 +576,7 @@ reads = ["bloom_a"]
 name = "Bloom upsample T2 -> T1"
 file = "shaders/post/p18_bloom_u1.wgsl"
 files = ["shaders/post/bloom_common.wgsl"]
+option = "bloom_on"
 output = "bloom_a"
 reads = ["bloom_b"]
 

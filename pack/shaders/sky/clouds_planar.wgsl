@@ -39,68 +39,77 @@ fn clouds_cirrus_density(
         ).x;
     density_cirrus = linear_step(0.7 - params.cirrus_amount, 1.0, density_cirrus);
 
-    var detail_coord = coord;
-    var detail_amp = 0.2;
-    var detail_freq = 0.00002;
-    var curl_str = 0.1 * CLOUDS_CIRRUS_CURL_STRENGTH;
+    if (density_cirrus > 0.0) {
+        var detail_coord = coord;
+        var detail_amp = 0.2;
+        var detail_freq = 0.00002;
+        var curl_str = 0.1 * CLOUDS_CIRRUS_CURL_STRENGTH;
 
-    for (var i: i32 = 0; i < 4; i = i + 1) {
-        let detail = textureSampleLevel(
-            noise,
-            noise_sampler,
-            detail_coord * detail_freq + curl * curl_str,
-            0.0
-        ).x;
-        density_cirrus -= detail * detail_amp;
-        detail_amp *= 0.6;
-        detail_freq *= 2.0;
-        curl_str *= 4.0;
-        detail_coord += 0.3 * wind_vel * world_age;
+        for (var i: i32 = 0; i < 4; i = i + 1) {
+            let detail = textureSampleLevel(
+                noise,
+                noise_sampler,
+                detail_coord * detail_freq + curl * curl_str,
+                0.0
+            ).x;
+            density_cirrus -= detail * detail_amp;
+            detail_amp *= 0.6;
+            detail_freq *= 2.0;
+            curl_str *= 4.0;
+            detail_coord += 0.3 * wind_vel * world_age;
+        }
     }
 
     density_cirrus = mix(1.0, 0.75, day_factor) * cube(max0(density_cirrus))
         * sqr(height_shaping) * CLOUDS_CIRRUS_DENSITY;
 
     // Cirrocumulus
-    var cov = textureSampleLevel(
-        noise,
-        noise_sampler,
-        (0.0000026 / CLOUDS_CIRROCUMULUS_SIZE) * coord + vec2<f32>(0.25),
-        0.0
-    ).w;
-    cov = 5.0 * linear_step(0.25, 0.9, params.cirrocumulus_amount * cov);
+    var density_cc = 0.0;
+    if (params.cirrocumulus_amount > 0.0) {
+        var cov = textureSampleLevel(
+            noise,
+            noise_sampler,
+            (0.0000026 / CLOUDS_CIRROCUMULUS_SIZE) * coord + vec2<f32>(0.25),
+            0.0
+        ).w;
+        cov = 5.0 * linear_step(0.25, 0.9, params.cirrocumulus_amount * cov);
 
-    var density_cc = dampen(textureSampleLevel(
-        noise,
-        noise_sampler,
-        (0.000025 * rcp(CLOUDS_CIRROCUMULUS_SIZE)) * coord
-            + (0.033 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl,
-        0.0
-    ).w);
-    density_cc = linear_step(1.0 - cov, 1.0, density_cc);
+        if (cov > 0.0) {
+            density_cc = dampen(textureSampleLevel(
+                noise,
+                noise_sampler,
+                (0.000025 * rcp(CLOUDS_CIRROCUMULUS_SIZE)) * coord
+                    + (0.033 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl,
+                0.0
+            ).w);
+            density_cc = linear_step(1.0 - cov, 1.0, density_cc);
 
-    let curl_cc = curl2D(0.001 * coord);
-    density_cc -= sqr(textureSampleLevel(
-        noise,
-        noise_sampler,
-        coord * 0.00005 + (0.003 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
-        0.0
-    ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 1.0);
-    density_cc -= sqr(textureSampleLevel(
-        noise,
-        noise_sampler,
-        coord * 0.0002 + (0.007 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
-        0.0
-    ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 0.5);
-    density_cc -= sqr(textureSampleLevel(
-        noise,
-        noise_sampler,
-        coord * 0.0008 + (0.03 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
-        0.0
-    ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 0.1);
+            if (density_cc > 0.0) {
+                let curl_cc = curl2D(0.001 * coord);
+                density_cc -= sqr(textureSampleLevel(
+                    noise,
+                    noise_sampler,
+                    coord * 0.00005 + (0.003 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
+                    0.0
+                ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 1.0);
+                density_cc -= sqr(textureSampleLevel(
+                    noise,
+                    noise_sampler,
+                    coord * 0.0002 + (0.007 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
+                    0.0
+                ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 0.5);
+                density_cc -= sqr(textureSampleLevel(
+                    noise,
+                    noise_sampler,
+                    coord * 0.0008 + (0.03 * CLOUDS_CIRROCUMULUS_CURL_STRENGTH) * curl_cc,
+                    0.0
+                ).y) * (CLOUDS_CIRROCUMULUS_DETAIL_STRENGTH * 0.1);
 
-    density_cc = max0(density_cc);
-    density_cc = 0.25 * pow4(density_cc) * height_shaping * CLOUDS_CIRROCUMULUS_DENSITY;
+                density_cc = max0(density_cc);
+                density_cc = 0.25 * pow4(density_cc) * height_shaping * CLOUDS_CIRROCUMULUS_DENSITY;
+            }
+        }
+    }
 
     return density_cirrus + density_cc;
 }
@@ -171,11 +180,13 @@ fn clouds_cirrus_scattering(
         scattering.x += scatter_amount * exp(-extinct_amount * light_optical_depth) * phase * powder_effect;
         scattering.y += scatter_amount
             * exp(-0.33 * CLOUDS_CIRRUS_THICKNESS_OPT * extinct_amount * density) * ISOTROPIC_PHASE;
-        scatter_amount *= 0.5;
-        extinct_amount *= 0.25;
-        phase_g *= 0.5;
-        powder_effect = mix(powder_effect, sqrt(powder_effect), 0.5);
-        phase = clouds_phase_multi(cos_theta, phase_g);
+        if (i < 3u) {
+            scatter_amount *= 0.5;
+            extinct_amount *= 0.25;
+            phase_g *= 0.5;
+            powder_effect = mix(powder_effect, sqrt(powder_effect), 0.5);
+            phase = clouds_phase_multi(cos_theta, phase_g);
+        }
     }
 
     let scattering_integral = (1.0 - view_transmittance) / CLOUDS_CIRRUS_EXTINCTION_COEFF;

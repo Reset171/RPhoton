@@ -232,25 +232,31 @@ fn post(input: PostInput) -> vec4<f32> {
         }
 
         if (frame.dimension == 0) {
-            var app_dist = 1e6;
-            let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist);
-            if (sqr(app_dist) < length_squared3(view_pos)) {
-                color_working = color_working * clouds_and_aurora.w + clouds_and_aurora.xyz;
-            }
-            if (rainbows_on) {
-                let rb_amt = frame_state_buf[FS_LIGHT_AMBIENT].w;
-                let rb_dist = min(
-                    view_dist,
-                    mix(app_dist, 1e6, linear_step(1.0, 0.95, clouds_and_aurora.w))
-                );
-                color_working = draw_rainbows(
-                    color_working,
-                    world_dir,
-                    rb_dist,
-                    frame.light_direction,
-                    light_col,
-                    rb_amt
-                );
+            let gathered_d = textureGather(0, clouds_data, nearest_sampler, input.uv);
+            let app_dist = min(min(gathered_d.x, gathered_d.y), min(gathered_d.z, gathered_d.w));
+            let need_cloud_blend = sqr(app_dist) < length_squared3(view_pos);
+            let rb_amt = frame_state_buf[FS_LIGHT_AMBIENT].w;
+            let need_rb = rainbows_on && rb_amt >= EPS && view_dist > 500.0 && world_dir.y > 0.0;
+            if (need_cloud_blend || need_rb) {
+                var app_dist_tmp = app_dist;
+                let clouds_and_aurora = read_clouds_and_aurora_post(input.uv, &app_dist_tmp);
+                if (need_cloud_blend) {
+                    color_working = color_working * clouds_and_aurora.w + clouds_and_aurora.xyz;
+                }
+                if (need_rb) {
+                    let rb_dist = min(
+                        view_dist,
+                        mix(app_dist, 1e6, linear_step(1.0, 0.95, clouds_and_aurora.w))
+                    );
+                    color_working = draw_rainbows(
+                        color_working,
+                        world_dir,
+                        rb_dist,
+                        frame.light_direction,
+                        light_col,
+                        rb_amt
+                    );
+                }
             }
         }
 

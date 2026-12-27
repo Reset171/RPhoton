@@ -64,7 +64,7 @@ fn post(input: PostInput) -> vec4<f32> {
         let b = cas_fetch_srgb(texel + vec2<i32>( 0, -1), max_t);
         let c = cas_fetch_srgb(texel + vec2<i32>( 1, -1), max_t);
         let d = cas_fetch_srgb(texel + vec2<i32>(-1,  0), max_t);
-        let e = cas_fetch_srgb(texel, max_t);
+        let e = cas_linear_to_srgb(max0_3(input.color.rgb));
         let f = cas_fetch_srgb(texel + vec2<i32>( 1,  0), max_t);
         let g = cas_fetch_srgb(texel + vec2<i32>(-1,  1), max_t);
         let h = cas_fetch_srgb(texel + vec2<i32>( 0,  1), max_t);

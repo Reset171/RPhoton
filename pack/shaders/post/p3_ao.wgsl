@@ -81,10 +81,12 @@ fn compute_screen_space_shadow(
             continue;
         }
         let sample_depth = textureLoad(opaque_depth, sample_t, 0);
-        let z_ray = screen_depth_to_linear_z(frame.projection_inverse, dithered_pos.z);
-        let z_sample = screen_depth_to_linear_z(frame.projection_inverse, sample_depth);
-
-        let inside = ssrt_depth_hit(sample_depth, dithered_pos.z, z_ray, z_sample, SHADOW_SSRT_Z_TOLERANCE);
+        var inside = false;
+        if (sample_depth > 0.0 && sample_depth > dithered_pos.z) {
+            let z_ray = screen_depth_to_linear_z(frame.projection_inverse, dithered_pos.z);
+            let z_sample = screen_depth_to_linear_z(frame.projection_inverse, sample_depth);
+            inside = ssrt_depth_hit(sample_depth, dithered_pos.z, z_ray, z_sample, SHADOW_SSRT_Z_TOLERANCE);
+        }
         hit = inside || hit;
 
         if (sss_raymarch) {
@@ -229,6 +231,7 @@ fn compute_max_horizon_angle(
 
     var ray_pos = screen_pos.xy + ray_step * (dither + max_of2(px_size) / ray_step_len);
     let max_t = full_dims - vec2<i32>(1);
+    let inv_radius = rcp(radius);
 
     for (var i: i32 = 0; i < GTAO_HORIZON_STEPS; i = i + 1) {
         let sample_uv = clamp01_2(ray_pos);
@@ -250,7 +253,7 @@ fn compute_max_horizon_angle(
                 let dist_falloff = linear_step(
                     GTAO_FALLOFF_START * GTAO_RADIUS,
                     GTAO_RADIUS,
-                    len_sq * norm * rcp(radius)
+                    len_sq * norm * inv_radius
                 );
                 let cos_theta = mix(dot(viewer_dir, offset) * norm, -1.0, dist_falloff);
                 max_cos_theta = max(cos_theta, max_cos_theta);
@@ -547,23 +550,23 @@ fn compute(input: ComputeInput) {
     if (frame.reset_reasons == 0u
         && all(prev_screen.xy >= vec2<f32>(0.0))
         && all(prev_screen.xy <= vec2<f32>(1.0))) {
-        var history: vec4<f32>;
-        if (is_rt_gi_full) {
-            history = sample_rt_gi_history_bilateral(
-                prev_screen.xy, half_dims, half_dims_f, full_dims, lin_z, world_normal, uv
-            );
-        } else {
-            history = max(
-                catmull_rom_filter_fast_tex(ao_history_previous, linear_sampler, prev_screen.xy, 0.65),
-                vec4<f32>(0.0)
-            );
-        }
         let prev_t = clamp(vec2<i32>(prev_screen.xy * half_dims_f), vec2<i32>(0), half_dims - vec2<i32>(1));
         let ao_m = unpack_ao_meta_full(textureLoad(ao_meta_previous, prev_t, 0).x);
         let hist_lin_z = ao_m.x;
         var pixel_age = min(ao_m.y, max_accum);
 
         if (hist_lin_z > 0.0 && pixel_age > 0.0) {
+            var history: vec4<f32>;
+            if (is_rt_gi_full) {
+                history = sample_rt_gi_history_bilateral(
+                    prev_screen.xy, half_dims, half_dims_f, full_dims, lin_z, world_normal, uv
+                );
+            } else {
+                history = max(
+                    catmull_rom_filter_fast_tex(ao_history_previous, linear_sampler, prev_screen.xy, 0.65),
+                    vec4<f32>(0.0)
+                );
+            }
             let view_norm = rcp_length3(view_pos);
             let NoV = abs(dot(view_normal, view_pos)) * view_norm;
             let depth_weight = exp2(-abs(lin_z - hist_lin_z) * DEPTH_REJ_STRENGTH * NoV * view_norm);

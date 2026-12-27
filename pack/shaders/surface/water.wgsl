@@ -324,11 +324,15 @@ fn raymarch_opaque_depth_revz(
 }
 
 fn get_translucent_sky_reflection(ray_dir: vec3<f32>, skylight: f32) -> vec3<f32> {
-    let uv = sky_map_uv_from_dir(ray_dir);
     if (frame.dimension == 0) {
+        if (skylight <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let uv = sky_map_uv_from_dir(ray_dir);
         let sky_falloff = pow12(linear_step(0.0, 0.75, skylight));
         return max0_3(bicubic_filter_tex(sky_map, galaxy_top_sampler, uv).rgb) * sky_falloff;
     }
+    let uv = sky_map_uv_from_dir(ray_dir);
     return max0_3(textureSampleLevel(sky_map, galaxy_top_sampler, uv, 0.0).rgb);
 }
 
@@ -431,14 +435,13 @@ fn get_translucent_reflections(
             }
         }
     } else {
-        let px_xy = vec2<i32>(screen_pos.xy * frame.resolution);
-        let blue_n = textureLoad(noise, px_xy & vec2<i32>(511), 0).b;
-        let dither = r1_seed(i32(frame.frame_index), blue_n);
-        let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
-
         var hit_pos = vec3<f32>(0.0);
         var hit = false;
         if (opt_environment_reflections()) {
+            let px_xy = vec2<i32>(screen_pos.xy * frame.resolution);
+            let blue_n = textureLoad(noise, px_xy & vec2<i32>(511), 0).b;
+            let dither = r1_seed(i32(frame.frame_index), blue_n);
+            let view_dir = (frame.view * vec4<f32>(ray_dir, 0.0)).xyz;
             hit = raymarch_opaque_depth_revz(
                 screen_pos,
                 view_pos,

@@ -14,7 +14,12 @@ const SSS_STEPS: i32 = 12;
 // --- Cloud shadows (1:1 with Photon include/lighting/cloud_shadows.glsl) ---
 
 fn get_cloud_shadows(scene_pos: vec3<f32>) -> f32 {
-    if (!cloud_shadows || frame.dimension != 0) {
+    if (!cloud_shadows || frame.dimension != 0 || frame.light_direction.y <= 0.05) {
+        return 1.0;
+    }
+
+    let r = PLANET_RADIUS + (scene_pos.y + frame.camera_position.y - sea_level) * clouds_scale;
+    if (r >= CLOUDS_CUMULUS_TOP_RADIUS) {
         return 1.0;
     }
 
@@ -23,7 +28,6 @@ fn get_cloud_shadows(scene_pos: vec3<f32>) -> f32 {
         return 1.0;
     }
 
-    let r = PLANET_RADIUS + (scene_pos.y + frame.camera_position.y - sea_level) * clouds_scale;
     let alt_frac = linear_step(CLOUDS_CUMULUS_RADIUS, CLOUDS_CUMULUS_TOP_RADIUS, r);
     let fade = smoothstep(0.05, 0.15, frame.light_direction.y) * clamp01(1.0 - alt_frac);
     if (fade <= EPS) {
@@ -318,24 +322,13 @@ fn get_filtered_shadows(
     let NoL = dot(flat_normal, frame.light_direction);
     let world_pos = scene_pos_in + frame.camera_position;
     let use_color = opt_shadow_color();
-    let pixel_xy = vec2<i32>(screen_uv * frame.resolution);
-    let blue_n = textureLoad(noise, pixel_xy & vec2<i32>(511), 0).b;
-    let dither = r1_seed(i32(frame.frame_index), blue_n);
-    let dither_2d = r2_seed(i32(frame.frame_index), vec2<f32>(blue_n, r1_next(blue_n)));
-
-    // Single written trace_step call (Vulkan RT traversal efficiency rule) shared by Full & Contact RT shadows
     let xz_dist = max(abs(scene_pos_in.x), abs(scene_pos_in.z));
     let in_rt_range = rt_mode != RT_SHADOW_OFF && frame.ray_distance > 1.0 && xz_dist < frame.ray_distance;
-    let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
-    let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
-    let cone_rad = select(0.0, light_rad * rt_shadow_softness, frame.dimension == 0);
-    var cone_dir = rt_sun_cone_dir(frame.light_direction, cone_rad, dither_2d);
-    if (NoL > 1e-3 && dot(cone_dir, flat_normal) <= 1e-3) {
-        cone_dir = frame.light_direction;
-    }
-
     let full_rt_active = in_rt_range && rt_mode == RT_SHADOW_FULL;
     let rt_fade = linear_step(0.85 * frame.ray_distance, frame.ray_distance, xz_dist);
+
+    var blue_n = 0.0;
+    var blue_loaded = false;
 
     // Shadow map path (skipped inside RT range when Full Sun & Moon mode replaces it)
     var map_sh = vec3<f32>(1.0);
@@ -366,6 +359,13 @@ fn get_filtered_shadows(
 
         if (map_fade < 1.0) {
             let use_vps = opt_shadow_vps();
+            var dither = 0.0;
+            if (use_vps || shadow_pcf) {
+                let pixel_xy = vec2<i32>(screen_uv * frame.resolution);
+                blue_n = textureLoad(noise, pixel_xy & vec2<i32>(511), 0).b;
+                blue_loaded = true;
+                dither = r1_seed(i32(frame.frame_index), blue_n);
+            }
             var penumbra_size = 0.0;
             var map_blocked = false;
             var map_all_lit = false;
@@ -432,6 +432,18 @@ fn get_filtered_shadows(
     var rt_blocked = false;
 
     if (do_rt_trace) {
+        if (!blue_loaded) {
+            let pixel_xy = vec2<i32>(screen_uv * frame.resolution);
+            blue_n = textureLoad(noise, pixel_xy & vec2<i32>(511), 0).b;
+        }
+        let dither_2d = r2_seed(i32(frame.frame_index), vec2<f32>(blue_n, r1_next(blue_n)));
+        let is_night = frame.dimension == 0 && is_night_light(frame.light_direction, frame.sun_direction);
+        let light_rad = select(sun_angular_radius, moon_angular_radius, is_night) * DEGREE;
+        let cone_rad = select(0.0, light_rad * rt_shadow_softness, frame.dimension == 0);
+        var cone_dir = rt_sun_cone_dir(frame.light_direction, cone_rad, dither_2d);
+        if (NoL > 1e-3 && dot(cone_dir, flat_normal) <= 1e-3) {
+            cone_dir = frame.light_direction;
+        }
         let rt_origin = rt_ray_origin(scene_pos_in, flat_normal);
         let far_reach = min(max(frame.ray_distance * 1.45, 64.0), 384.0);
         let rt_reach = select(10.0, far_reach, full_rt_active || contact_needs_far);

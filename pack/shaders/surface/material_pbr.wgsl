@@ -119,7 +119,6 @@ fn material_from(
     hc_emit: bool,
     hc_sss: bool
 ) -> Material {
-    let block_pos = fract(world_pos);
     let albedo_lin = srgb_eotf_inv(clamp01_3(albedo_srgb)) * REC709_TO_REC2020;
 
     var m = Material(
@@ -136,9 +135,33 @@ fn material_from(
         false
     );
 
-    let hsl = rgb_to_hsl(albedo_srgb);
-    let albedo_sqrt = sqrt(max0_3(m.albedo));
-
+    // Fast path for the 95%+ common world materials (default terrain, foliage, leaves, glass)
+    // skips rgb_to_hsl() and sqrt(m.albedo) while remaining bit-exact (rgb_to_hsl().z == max_of3).
+    if (material_mask == 0u) {
+        if (hc_spec) {
+            let smoothness = 0.33 * smoothstep(0.2, 0.6, max_of3(albedo_srgb));
+            m.roughness = sqr(1.0 - smoothness);
+        }
+        return m;
+    }
+    if (material_mask == 5u) {
+        if (hc_spec) {
+            let smoothness = 0.5 * smoothstep(0.16, 0.5, max_of3(albedo_srgb));
+            m.roughness = sqr(1.0 - smoothness);
+            m.sheen_amount = 0.5;
+        }
+        if (hc_sss) {
+            m.sss_amount = 1.0;
+        }
+        return m;
+    }
+    if (material_mask <= 4u) {
+        if (material_mask >= 2u && hc_sss) {
+            m.sss_amount = 0.5;
+            m.sheen_amount = 1.0;
+        }
+        return m;
+    }
     if (material_mask >= 81u && material_mask < 98u) {
         if (hc_spec) {
             m.f0 = vec3<f32>(0.04);
@@ -150,6 +173,10 @@ fn material_from(
         }
         return m;
     }
+
+    let block_pos = fract(world_pos);
+    let hsl = rgb_to_hsl(albedo_srgb);
+    let albedo_sqrt = sqrt(max0_3(m.albedo));
 
     switch (material_mask) {
         case 0u: {

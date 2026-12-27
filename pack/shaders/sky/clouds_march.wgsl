@@ -4,16 +4,18 @@
 // Ported 1:1 from Photon Shaders:
 //   include/sky/clouds.glsl, include/sky/clouds/cumulus.glsl, include/sky/crepuscular_rays.glsl
 
-fn clouds_cumulus_density_mapped(
+fn clouds_cumulus_density_mapped_r(
     pos: vec3<f32>,
+    r: f32,
     params: CloudsParameters,
     camera_xz: vec2<f32>,
     world_age: f32
 ) -> f32 {
-    let r = length(pos);
+    if (r < CLOUDS_CUMULUS_RADIUS || r > CLOUDS_CUMULUS_TOP_RADIUS) {
+        return 0.0;
+    }
     let cov_uv = project_clouds_cumulus_coverage_map(pos);
-    if (r < CLOUDS_CUMULUS_RADIUS || r > CLOUDS_CUMULUS_TOP_RADIUS
-        || cov_uv.x < 0.0 || cov_uv.x > 1.0 || cov_uv.y < 0.0 || cov_uv.y > 1.0) {
+    if (cov_uv.x < 0.0 || cov_uv.x > 1.0 || cov_uv.y < 0.0 || cov_uv.y > 1.0) {
         return 0.0;
     }
     let local_cov = textureSampleLevel(cloud_shadow_map, linear_sampler, cov_uv, 0.0).z;
@@ -21,6 +23,15 @@ fn clouds_cumulus_density_mapped(
         return 0.0;
     }
     return clouds_cumulus_finish_density(pos, r, local_cov, params, camera_xz, world_age, true);
+}
+
+fn clouds_cumulus_density_mapped(
+    pos: vec3<f32>,
+    params: CloudsParameters,
+    camera_xz: vec2<f32>,
+    world_age: f32
+) -> f32 {
+    return clouds_cumulus_density_mapped_r(pos, length(pos), params, camera_xz, world_age);
 }
 
 fn clouds_cumulus_optical_depth_mapped(
@@ -101,14 +112,17 @@ fn draw_cumulus_clouds(
     var transmittance = 1.0;
     var distance_sum = 0.0;
     var distance_weight_sum = 0.0;
+    let phase_single = clouds_phase_single(cos_theta);
+    let scattering_falloff = 0.55
+        * mix(lift(clamp01(params.l0_scattering_coeff / 0.1), 0.33), 1.0, cos_theta * 0.5 + 0.5);
 
     for (var i: u32 = 0u; i < primary_steps; i = i + 1u) {
         if (transmittance < MIN_TRANSMITTANCE) {
             break;
         }
         let ray_pos = ray_origin + ray_step * f32(i);
-        let alt_frac = (length(ray_pos) - CLOUDS_CUMULUS_RADIUS) * rcp(CLOUDS_CUMULUS_THICKNESS);
-        var density = clouds_cumulus_density_mapped(ray_pos, params, camera_xz, world_age);
+        let r_pos = length(ray_pos);
+        var density = clouds_cumulus_density_mapped_r(ray_pos, r_pos, params, camera_xz, world_age);
         if (density < EPS) {
             continue;
         }
@@ -117,6 +131,7 @@ fn draw_cumulus_clouds(
         density *= smoothstep(1.0, 0.95, d_sample * rcp(MAX_RAY_LENGTH));
         density *= smoothstep(1.0, 0.9, length(ray_pos.xz) * rcp(0.5 * CLOUDS_CUMULUS_COVERAGE_MAP_SCALE));
 
+        let alt_frac = (r_pos - CLOUDS_CUMULUS_RADIUS) * rcp(CLOUDS_CUMULUS_THICKNESS);
         let step_od = density * params.l0_extinction_coeff * step_length;
         let step_tr = exp(-step_od);
         let h = select(hash2_v3(fract(ray_pos)), vec2<f32>(0.0), is_sky_map);
@@ -129,8 +144,9 @@ fn draw_cumulus_clouds(
         );
         let ground_od = mix(density, 1.0, clamp01(alt_frac * 2.0 - 1.0)) * alt_frac * CLOUDS_CUMULUS_THICKNESS;
 
-        scattering += clouds_cumulus_scattering(
-            density, light_od, sky_od, ground_od, step_tr, cos_theta, bounced_light, params
+        scattering += clouds_cumulus_scattering_pre(
+            density, light_od, sky_od, ground_od, step_tr, cos_theta, bounced_light,
+            phase_single, scattering_falloff, params
         ) * transmittance;
 
         transmittance *= step_tr;
