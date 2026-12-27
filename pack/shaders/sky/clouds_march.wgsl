@@ -17,6 +17,9 @@ fn clouds_cumulus_density_mapped(
         return 0.0;
     }
     let local_cov = textureSampleLevel(cloud_shadow_map, linear_sampler, cov_uv, 0.0).z;
+    if (local_cov < EPS) {
+        return 0.0;
+    }
     return clouds_cumulus_finish_density(pos, r, local_cov, params, camera_xz, world_age, true);
 }
 

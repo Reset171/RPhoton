@@ -570,7 +570,8 @@ fn apply_rain_puddles(
     normal: ptr<function, vec3<f32>>,
     mat: ptr<function, Material>
 ) -> bool {
-    if (!rain_puddles || wetness_val <= EPS || may_rain <= EPS || material_mask == MAT_LEAVES) {
+    if (!rain_puddles || wetness_val <= EPS || may_rain <= EPS || material_mask == MAT_LEAVES
+        || flat_normal.y < 0.99 || light_levels.y < 14.0 / 15.0 || light_levels.x >= 1.0) {
         return false;
     }
 

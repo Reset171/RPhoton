@@ -69,49 +69,43 @@ fn get_wind_displacement(
 }
 
 fn vertex(input: VertexInput) -> vec3<f32> {
-    let world_pos = input.position + frame.camera_position;
-    let skylight = input.light.y;
-    let is_top_vertex = input.uv.y < 0.5;
-
-    let wind_speed = 0.3;
-    let wind_strength = sqr(skylight) * (0.25 + 0.66 * frame.rain);
-
-    // Displace plants close to the player (camera-relative to_player = -input.position)
-    let to_player = -input.position;
-    let p_disp_xz = -6.0 * to_player.xz * exp2(-length(to_player * vec3<f32>(6.0, 2.0, 6.0)));
-    let player_displacement = vec3<f32>(p_disp_xz.x, 0.0, p_disp_xz.y);
-
     if (input.material == MAT_WATER || input.fluid == 1u) {
         if (water_displacement) {
+            let world_pos = input.position + frame.camera_position;
             return vec3<f32>(
                 input.position.x,
-                input.position.y + get_water_displacement(world_pos, skylight),
+                input.position.y + get_water_displacement(world_pos, input.light.y),
                 input.position.z
             );
         }
         return input.position;
     }
 
-    if (waving_plants) {
-        if (input.material == MAT_SMALL_PLANTS
-            || input.material == MAT_LIGHT_EYEBLOSSOM
-            || input.material == MAT_TALL_PLANTS_LOWER) {
-            if (is_top_vertex) {
-                let disp = get_wind_displacement(world_pos, wind_speed, wind_strength, false)
-                         + player_displacement;
-                return input.position + disp;
-            }
+    let is_small = input.material == MAT_SMALL_PLANTS
+        || input.material == MAT_LIGHT_EYEBLOSSOM
+        || input.material == MAT_TALL_PLANTS_LOWER;
+    let is_tall_upper = input.material == MAT_TALL_PLANTS_UPPER;
+    if (waving_plants && (is_small || is_tall_upper)) {
+        let is_top_vertex = input.uv.y < 0.5;
+        if (is_small && !is_top_vertex) {
             return input.position;
         }
-        if (input.material == MAT_TALL_PLANTS_UPPER) {
-            let disp = get_wind_displacement(world_pos, wind_speed, wind_strength, is_top_vertex)
-                     + player_displacement;
-            return input.position + disp;
-        }
+        let world_pos = input.position + frame.camera_position;
+        let skylight = input.light.y;
+        let wind_strength = sqr(skylight) * (0.25 + 0.66 * frame.rain);
+        let to_player = -input.position;
+        let p_disp_xz = -6.0 * to_player.xz * exp2(-length(to_player * vec3<f32>(6.0, 2.0, 6.0)));
+        let player_displacement = vec3<f32>(p_disp_xz.x, 0.0, p_disp_xz.y);
+        let disp = get_wind_displacement(world_pos, 0.3, wind_strength, is_tall_upper && is_top_vertex)
+                 + player_displacement;
+        return input.position + disp;
     }
 
     if (waving_leaves && input.material == MAT_LEAVES) {
-        let disp = get_wind_displacement(world_pos, wind_speed, wind_strength * 0.5, false);
+        let world_pos = input.position + frame.camera_position;
+        let skylight = input.light.y;
+        let wind_strength = sqr(skylight) * (0.25 + 0.66 * frame.rain);
+        let disp = get_wind_displacement(world_pos, 0.3, wind_strength * 0.5, false);
         return input.position + disp;
     }
 

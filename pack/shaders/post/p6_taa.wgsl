@@ -58,22 +58,28 @@ fn taa_load_working(texel: vec2<i32>, max_t: vec2<i32>) -> vec3<f32> {
     return max0_3(rec709_to_working(c));
 }
 
-fn taa_neighborhood_clipping(
-    texel: vec2<i32>,
-    max_t: vec2<i32>,
+var<workgroup> taa_wg_ycocg: array<vec3<f32>, 100>;
+
+fn taa_neighborhood_clipping_wg(
+    lx: u32,
+    ly: u32,
     current_tm: vec3<f32>,
     history_tm: vec3<f32>,
     distance_factor: f32
 ) -> vec3<f32> {
-    let a = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>(-1, -1), max_t)));
-    let b = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>( 0, -1), max_t)));
-    let c = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>( 1, -1), max_t)));
-    let d = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>(-1,  0), max_t)));
+    let row0 = ly * 10u + lx;
+    let row1 = row0 + 10u;
+    let row2 = row1 + 10u;
+
+    let a = taa_wg_ycocg[row0];
+    let b = taa_wg_ycocg[row0 + 1u];
+    let c = taa_wg_ycocg[row0 + 2u];
+    let d = taa_wg_ycocg[row1];
     let e = rgb_to_ycocg(current_tm);
-    let f = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>( 1,  0), max_t)));
-    let g = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>(-1,  1), max_t)));
-    let h = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>( 0,  1), max_t)));
-    let i = rgb_to_ycocg(taa_reinhard(taa_load_working(texel + vec2<i32>( 1,  1), max_t)));
+    let f = taa_wg_ycocg[row1 + 2u];
+    let g = taa_wg_ycocg[row2];
+    let h = taa_wg_ycocg[row2 + 1u];
+    let i = taa_wg_ycocg[row2 + 2u];
 
     // Soft min/max (cross + 3x3 average)
     var min_col = taa_min5(b, d, e, f, h);
@@ -96,23 +102,35 @@ fn taa_neighborhood_clipping(
 }
 
 fn compute(input: ComputeInput) {
-    if (!input.in_bounds) {
-        return;
-    }
-
     let dims = vec2<i32>(textureDimensions(taa_history));
     let texel = vec2<i32>(input.cell.xy);
-    if (texel.x >= dims.x || texel.y >= dims.y) {
-        return;
-    }
-
+    let valid_px = input.in_bounds && texel.x < dims.x && texel.y < dims.y;
     let max_t = dims - vec2<i32>(1);
-    let current_working = taa_load_working(texel, max_t);
 
     if (!taa || debug_view != 0u) {
-        textureStore(taa_history, texel, vec4<f32>(current_working, 1.0));
+        if (valid_px) {
+            textureStore(taa_history, texel, vec4<f32>(taa_load_working(texel, max_t), 1.0));
+        }
         return;
     }
+
+    // Cooperatively load 10x10 neighborhood tile once into shared memory (5.76x less color ALU)
+    let lx = input.local & 7u;
+    let ly = input.local >> 3u;
+    let wg_origin = texel - vec2<i32>(i32(lx), i32(ly));
+    for (var idx: u32 = input.local; idx < 100u; idx = idx + 64u) {
+        let ty = idx / 10u;
+        let tx = idx - ty * 10u;
+        let src_t = wg_origin + vec2<i32>(i32(tx) - 1, i32(ty) - 1);
+        taa_wg_ycocg[idx] = rgb_to_ycocg(taa_reinhard(taa_load_working(src_t, max_t)));
+    }
+    workgroupBarrier();
+
+    if (!valid_px) {
+        return;
+    }
+
+    let current_working = taa_load_working(texel, max_t);
 
     let dims_f = vec2<f32>(dims);
     let rcp_dims = vec2<f32>(1.0) / max(dims_f, vec2<f32>(1.0));
@@ -183,7 +201,7 @@ fn compute(input: ComputeInput) {
 
     let cur_tm = taa_reinhard(current_working);
     var hist_tm = taa_reinhard(history_color);
-    hist_tm = taa_neighborhood_clipping(texel, max_t, cur_tm, hist_tm, distance_factor);
+    hist_tm = taa_neighborhood_clipping_wg(lx, ly, cur_tm, hist_tm, distance_factor);
 
     // Offcenter rejection (reduces blur during fast camera motion)
     let pixel_offset = vec2<f32>(1.0) - abs(2.0 * fract(dims_f * clamp01_2(prev_uv)) - vec2<f32>(1.0));

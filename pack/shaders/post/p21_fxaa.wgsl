@@ -37,15 +37,11 @@ fn post(input: PostInput) -> vec4<f32> {
     let view_px = vec2<f32>(1.0) / max(vec2<f32>(dims), vec2<f32>(1.0));
     let texel = clamp(vec2<i32>(floor(input.pixel)), vec2<i32>(0), max_t);
 
-    let a = fxaa_fetch(texel + vec2<i32>(-1,  1), max_t);
     let b = fxaa_fetch(texel + vec2<i32>( 0,  1), max_t);
-    let c = fxaa_fetch(texel + vec2<i32>( 1,  1), max_t);
     let d = fxaa_fetch(texel + vec2<i32>(-1,  0), max_t);
     let e = fxaa_fetch(texel, max_t);
     let f = fxaa_fetch(texel + vec2<i32>( 1,  0), max_t);
-    let g = fxaa_fetch(texel + vec2<i32>(-1, -1), max_t);
     let h = fxaa_fetch(texel + vec2<i32>( 0, -1), max_t);
-    let i = fxaa_fetch(texel + vec2<i32>( 1, -1), max_t);
 
     let luma = fxaa_luma(e);
     let luma_u = fxaa_luma(b);
@@ -61,10 +57,10 @@ fn post(input: PostInput) -> vec4<f32> {
         return vec4<f32>(e, 1.0);
     }
 
-    let luma_ul = fxaa_luma(a);
-    let luma_ur = fxaa_luma(c);
-    let luma_dl = fxaa_luma(g);
-    let luma_dr = fxaa_luma(i);
+    let luma_ul = fxaa_luma(fxaa_fetch(texel + vec2<i32>(-1,  1), max_t));
+    let luma_ur = fxaa_luma(fxaa_fetch(texel + vec2<i32>( 1,  1), max_t));
+    let luma_dl = fxaa_luma(fxaa_fetch(texel + vec2<i32>(-1, -1), max_t));
+    let luma_dr = fxaa_luma(fxaa_fetch(texel + vec2<i32>( 1, -1), max_t));
 
     let luma_horizontal = luma_d + luma_u;
     let luma_vertical = luma_l + luma_r;

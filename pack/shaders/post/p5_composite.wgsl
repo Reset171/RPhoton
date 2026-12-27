@@ -34,14 +34,17 @@ fn read_clouds_and_aurora_post(uv: vec2<f32>, apparent_distance_out: ptr<functio
 }
 
 // Inigo Quilez quintic smooth filter (1:1 with Photon c1_blend_layers.fsh:194-205)
-fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, uv_in: vec2<f32>) -> vec4<f32> {
-    let res = vec2<f32>(textureDimensions(tex, 0));
-    var coord = uv_in * res + vec2<f32>(0.5);
+fn smooth_filter_coord(dims: vec2<f32>, uv_in: vec2<f32>) -> vec2<f32> {
+    var coord = uv_in * dims + vec2<f32>(0.5);
     let m = modf(coord);
     let f = m.fract;
     let sf = f * f * f * (f * (f * vec2<f32>(6.0) - vec2<f32>(15.0)) + vec2<f32>(10.0));
-    coord = (m.whole + sf - vec2<f32>(0.5)) / res;
-    return textureSampleLevel(tex, samp, clamp01_2(coord), 0.0);
+    return clamp01_2((m.whole + sf - vec2<f32>(0.5)) / dims);
+}
+
+fn smooth_filter_tex(tex: texture_2d<f32>, samp: sampler, uv_in: vec2<f32>) -> vec4<f32> {
+    let res = vec2<f32>(textureDimensions(tex, 0));
+    return textureSampleLevel(tex, samp, smooth_filter_coord(res, uv_in), 0.0);
 }
 
 fn post(input: PostInput) -> vec4<f32> {
@@ -98,20 +101,20 @@ fn post(input: PostInput) -> vec4<f32> {
         );
     }
 
+    let base_view_dir = horizon_view_direction(input.uv);
     var color_working = rec709_to_working(max0_3(input.color.rgb));
-    var front_world_pos = frame.camera_position + horizon_view_direction(input.uv) * frame.render_distance;
+    var front_world_pos = frame.camera_position + base_view_dir * frame.render_distance;
     var front_view_dist = frame.render_distance;
-    var front_world_dir = horizon_view_direction(input.uv);
+    var front_world_dir = base_view_dir;
     let is_sky_pixel = input.depth <= 0.0;
 
     if (is_sky_pixel) {
         if (frame.dimension == -1) {
             color_working = render_nether_sky();
         } else if (frame.dimension == 1) {
-            let ray_dir = horizon_view_direction(input.uv);
-            color_working = render_end_sky(ray_dir, true);
+            color_working = render_end_sky(base_view_dir, true);
         } else {
-            let ray_dir = horizon_view_direction(input.uv);
+            let ray_dir = base_view_dir;
             let sun_col = frame_state_buf[FS_LIGHT_SUN].rgb;
             let moon_col = frame_state_buf[FS_LIGHT_MOON].rgb;
             let time_misc = frame_state_buf[FS_TIME_MISC];
@@ -262,8 +265,9 @@ fn post(input: PostInput) -> vec4<f32> {
 
     // Apply volumetric fog (or analytic fallback when VL is disabled)
     if (opt_vl_fog()) {
-        let fog_trans = clamp01_3(smooth_filter_tex(vl_trans, linear_sampler, input.uv).rgb);
-        let fog_scat = max0_3(smooth_filter_tex(vl_scat, linear_sampler, input.uv).rgb);
+        let vl_uv = smooth_filter_coord(vec2<f32>(textureDimensions(vl_trans, 0)), input.uv);
+        let fog_trans = clamp01_3(textureSampleLevel(vl_trans, linear_sampler, vl_uv, 0.0).rgb);
+        let fog_scat = max0_3(textureSampleLevel(vl_scat, linear_sampler, vl_uv, 0.0).rgb);
         color_working = color_working * fog_trans + fog_scat;
     } else if (frame.eye_in == 1u) {
         let LoV = dot(front_world_dir, frame.light_direction);
