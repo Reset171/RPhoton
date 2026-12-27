@@ -59,7 +59,6 @@ class TestCustomRtManifest(unittest.TestCase):
         self.assertIn("page:custom", pages["main"]["items"])
 
         rt_ids = [
-            "rt_enabled",
             "rt_reflections_mode",
             "rt_reflection_distance",
             "rt_shadows_mode",

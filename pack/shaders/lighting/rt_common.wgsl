@@ -1,10 +1,10 @@
 // RPhoton shared Hardware Ray Tracing helpers for Horizon Shader API 0.2.
 // Included in [material], [entity], p3_ao, and p5_composite (never in [vertex] / [sky]).
 // Keeps RT trace call sites minimal (Vulkan traversal rule) and degrades to 0 when
-// frame.has_ray_tracing == 0u or rt_enabled == false.
+// frame.has_ray_tracing == 0u (controlled by Horizon's Ray Tracing setting).
 
 fn rt_is_active() -> bool {
-    return rt_enabled && frame.has_ray_tracing == 1u;
+    return frame.has_ray_tracing == 1u;
 }
 
 fn rt_layer_mask(include_entities: bool, include_translucent: bool) -> u32 {

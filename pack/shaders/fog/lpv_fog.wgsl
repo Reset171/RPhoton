@@ -121,7 +121,7 @@ fn get_lpv_fog_scattering(
     fog_params: OverworldFogParameters,
     ambient_col: vec3<f32>
 ) -> vec3<f32> {
-    if (!lpv_vl_on || !rt_enabled || frame.has_ray_tracing == 0u || ray_light_count() == 0u) {
+    if (!lpv_vl_on || frame.has_ray_tracing == 0u || ray_light_count() == 0u) {
         return vec3<f32>(0.0);
     }
 

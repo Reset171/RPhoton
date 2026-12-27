@@ -1,5 +1,5 @@
-// RPhoton option overrides (122 WGSL override constants + 1 manifest-only shadow.entities_option
-// = 123 options bound from horizon-shaders.toml, under Shader API 0.2's 128-option ceiling)
+// RPhoton option overrides (121 WGSL override constants + 1 manifest-only shadow.entities_option
+// = 122 options bound from horizon-shaders.toml, under Shader API 0.2's 128-option ceiling)
 // + exact Photon default constants and profile-aware resolution helpers.
 
 // Profile (0=Low, 1=Medium, 2=High, 3=Ultra)
@@ -168,8 +168,7 @@ override white_world: bool = false;
 override fancy_nether_portal: bool = true;
 override debug_view: u32 = 0u;
 
-// Custom (Hardware Ray Tracing)
-override rt_enabled: bool = true;
+// Custom (Hardware Ray Tracing — master on/off is controlled by Horizon's Ray Tracing setting)
 override rt_reflections_mode: u32 = 2u; // 0=Off, 1=Solid+Water, 2=Full(+Entities)
 override rt_reflection_distance: i32 = 128;
 override rt_shadows_mode: u32 = 2u;     // 0=Off, 1=Contact+Colored, 2=FullSunMoon
@@ -233,25 +232,25 @@ fn opt_colored_lights() -> bool {
 }
 
 fn opt_rt_reflections_mode() -> u32 {
-    if (!rt_enabled || !reflections) { return RT_REFL_OFF; }
+    if (!reflections) { return RT_REFL_OFF; }
     return rt_reflections_mode;
 }
 
 fn opt_rt_shadows_mode() -> u32 {
-    if (!rt_enabled || !shadows) { return RT_SHADOW_OFF; }
+    if (!shadows) { return RT_SHADOW_OFF; }
     return rt_shadows_mode;
 }
 
 fn opt_rt_gi_mode() -> u32 {
-    if (!rt_enabled || opt_shader_ao() == AO_MODE_NONE) { return RT_GI_OFF; }
+    if (opt_shader_ao() == AO_MODE_NONE) { return RT_GI_OFF; }
     return rt_gi_mode;
 }
 
 fn opt_rt_block_lights() -> bool {
-    if (!rt_enabled || colored_lights_opt == 1u) { return false; }
+    if (colored_lights_opt == 1u) { return false; }
     return resolve_profile_bool(rt_block_lights, profile >= PROFILE_ULTRA);
 }
 
 fn opt_rt_refraction() -> bool {
-    return rt_enabled && rt_refraction && water_refraction;
+    return rt_refraction && water_refraction;
 }

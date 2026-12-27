@@ -239,11 +239,18 @@ def _top_pass_delta(cur_passes: dict[str, float], ref_passes: dict[str, float], 
 
 def _build_cases(smoke: bool = False) -> tuple[list[BenchCase], list[BenchCase], list[BenchCase], list[BenchCase]]:
     """Return (profiles, rt_cases, photon_cases, env_cases)."""
+    rt_all_off = {
+        "rt_reflections_mode": '"Off"',
+        "rt_shadows_mode": '"Off"',
+        "rt_gi_mode": '"Off"',
+        "rt_refraction": "false",
+        "rt_block_lights": '"Off"',
+    }
     profiles = [
-        BenchCase("prof_low_nort", "Профили", "Профиль: Low (RT Выкл)", {"profile": '"Low"', "rt_enabled": "false"}, "vanilla"),
-        BenchCase("prof_med_nort", "Профили", "Профиль: Medium (RT Выкл)", {"profile": '"Medium"', "rt_enabled": "false"}, "vanilla"),
-        BenchCase("prof_high_nort", "Профили", "Профиль: High (RT Выкл)", {"profile": '"High"', "rt_enabled": "false"}, "vanilla"),
-        BenchCase("prof_ultra_nort", "Профили", "Профиль: Ultra (RT Выкл)", {"profile": '"Ultra"', "rt_enabled": "false"}, "vanilla"),
+        BenchCase("prof_low_nort", "Профили", "Профиль: Low (RT Выкл)", {"profile": '"Low"', **rt_all_off}, "vanilla"),
+        BenchCase("prof_med_nort", "Профили", "Профиль: Medium (RT Выкл)", {"profile": '"Medium"', **rt_all_off}, "vanilla"),
+        BenchCase("prof_high_nort", "Профили", "Профиль: High (RT Выкл)", {"profile": '"High"', **rt_all_off}, "vanilla"),
+        BenchCase("prof_ultra_nort", "Профили", "Профиль: Ultra (RT Выкл)", {"profile": '"Ultra"', **rt_all_off}, "vanilla"),
         BenchCase("prof_high_rt_def", "Профили", "Профиль: High + RT по умолчанию (RT AO Only)", {"profile": '"High"'}, "vanilla"),
         BenchCase("prof_ultra_rt_def", "Профили", "Профиль: Ultra + RT по умолчанию (RT AO Only)", {"profile": '"Ultra"'}, "vanilla"),
         BenchCase("prof_ultra_rt_gi2", "Профили", "Профиль: Ultra + RT AO + Indirect GI (2 луча)", {"profile": '"Ultra"', "rt_gi_mode": '"RT AO + Indirect GI"', "rt_gi_samples": "2"}, "vanilla"),
@@ -251,15 +258,15 @@ def _build_cases(smoke: bool = False) -> tuple[list[BenchCase], list[BenchCase],
     if smoke:
         return (
             [profiles[3], profiles[4], profiles[6]],
-            [BenchCase("rt_off", "Custom (RT)", "rt_enabled (весь RT)", {"profile": '"High"', "rt_enabled": "false"}, "prof_high_rt_def", invert_delta=True)],
-            [BenchCase("ph_shadows_off", "Тени и освещение", "shadows (тени)", {"profile": '"Ultra"', "rt_enabled": "false", "shadows": "false"}, "prof_ultra_nort", invert_delta=True)],
+            [BenchCase("rt_off", "Custom (RT)", "все RT-функции (Off)", {"profile": '"High"', **rt_all_off}, "prof_high_rt_def", invert_delta=True)],
+            [BenchCase("ph_shadows_off", "Тени и освещение", "shadows (тени)", {"profile": '"Ultra"', **rt_all_off, "shadows": "false"}, "prof_ultra_nort", invert_delta=True)],
             [],
         )
 
     # RT cases measured against `prof_high_rt_def` (High + default Custom RT settings)
     rt_base = {"profile": '"High"'}
     rt_cases = [
-        BenchCase("rt_all", "Custom (RT)", "rt_enabled (весь Hardware RT)", {**rt_base, "rt_enabled": "false"}, "prof_high_rt_def", invert_delta=True),
+        BenchCase("rt_all", "Custom (RT)", "все RT-функции (Off)", {**rt_base, **rt_all_off}, "prof_high_rt_def", invert_delta=True),
         BenchCase("rt_sh_off", "Custom (RT)", "rt_shadows_mode: Full Sun & Moon vs Off", {**rt_base, "rt_shadows_mode": '"Off"'}, "prof_high_rt_def", invert_delta=True),
         BenchCase("rt_sh_contact", "Custom (RT)", "rt_shadows_mode: Contact + Colored vs Off", {**rt_base, "rt_shadows_mode": '"Contact + Colored"'}, "rt_sh_off"),
         BenchCase("rt_refl_off", "Custom (RT)", "rt_reflections_mode: Full (+Entities) vs Off", {**rt_base, "rt_reflections_mode": '"Off"'}, "prof_high_rt_def", invert_delta=True),
@@ -277,7 +284,7 @@ def _build_cases(smoke: bool = False) -> tuple[list[BenchCase], list[BenchCase],
     ]
 
     # Photon non-RT options measured against `prof_ultra_nort` (Ultra + RT Off, all main features active)
-    u = {"profile": '"Ultra"', "rt_enabled": "false"}
+    u = {"profile": '"Ultra"', **rt_all_off}
     photon_cases = [
         # Shadows & Lighting
         BenchCase("ph_shadows", "Тени и освещение", "shadows (карты теней полностью)", {**u, "shadows": "false"}, "prof_ultra_nort", invert_delta=True),
@@ -514,12 +521,19 @@ def main(argv: list[str] | None = None) -> int:
                     progress_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
                     print(f"  [{i:2d}/{len(all_day_cases)}] {c.case_id:<20s} FPS={m['avg_fps']:6.1f} GPU_p50={m['gpu_p50_ms']:5.2f}ms Pass={_rphoton_pass_ms(m):5.2f}ms (n={m['frames']})")
 
+                rt_all_off = {
+                    "rt_reflections_mode": '"Off"',
+                    "rt_shadows_mode": '"Off"',
+                    "rt_gi_mode": '"Off"',
+                    "rt_refraction": "false",
+                    "rt_block_lights": '"Off"',
+                }
                 results["base_end_check"] = _measure(
-                    h, manifest_path, base_toml, {"profile": '"Ultra"', "rt_enabled": "false"},
+                    h, manifest_path, base_toml, {"profile": '"Ultra"', **rt_all_off},
                     bench_seconds=args.seconds, warmup_wait=args.warmup, state=reload_state, probe_png=probe_png,
                 )
                 if env_cases:
-                    u = {"profile": '"Ultra"', "rt_enabled": "false"}
+                    u = {"profile": '"Ultra"', **rt_all_off}
                     h.cmd("time set 18000")
                     time.sleep(0.3)
                     results["base_night"] = _measure(

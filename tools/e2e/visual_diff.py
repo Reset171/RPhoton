@@ -304,7 +304,6 @@ def _run_suite(args: argparse.Namespace, thresholds: Thresholds) -> int:
             base_toml = manifest_path.read_text(encoding="utf-8")
             overrides = {
                 "profile": f'"{args.profile}"',
-                "rt_enabled": "true" if args.rt else "false",
             }
             manifest_path.write_text(patch_manifest_defaults(base_toml, overrides), encoding="utf-8")
 

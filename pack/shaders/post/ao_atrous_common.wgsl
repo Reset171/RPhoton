@@ -24,7 +24,7 @@ fn ao_atrous_filter_pass(src: texture_2d<f32>, uv: vec2<f32>, stride: i32) -> ve
     let center_val = textureLoad(src, center_t, 0);
 
     // Non-RT GTAO / SSAO / RT AO Only pass through untouched (100% Photon parity).
-    if (!(rt_enabled && frame.has_ray_tracing == 1u && opt_rt_gi_mode() == RT_GI_FULL)) {
+    if (!(frame.has_ray_tracing == 1u && opt_rt_gi_mode() == RT_GI_FULL)) {
         return center_val;
     }
 

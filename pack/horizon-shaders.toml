@@ -2139,13 +2139,6 @@ default = "Off"
 
 # Custom (Hardware Ray Tracing)
 [[options]]
-id = "rt_enabled"
-name = "Hardware Ray Tracing"
-description = "High cost. Master switch for hardware ray tracing features."
-type = "bool"
-default = true
-
-[[options]]
 id = "rt_reflections_mode"
 name = "RT Reflections"
 description = "Medium cost. Ray-traced reflections for off-screen terrain and entities."
@@ -2412,10 +2405,10 @@ name = "Custom"
 description = "Custom author settings & Horizon Hardware Ray Tracing controls"
 columns = 2
 items = [
-  "rt_enabled", "rt_block_lights",
   "rt_reflections_mode", "rt_reflection_distance",
   "rt_shadows_mode", "rt_shadow_softness",
   "rt_gi_mode", "rt_gi_samples",
-  "rt_gi_intensity", "rt_refraction",
-  "mob_shadows", "custom_dynamic_lights",
+  "rt_gi_intensity", "rt_block_lights",
+  "rt_refraction", "mob_shadows",
+  "custom_dynamic_lights", "",
 ]

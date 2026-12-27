@@ -103,7 +103,15 @@ def main(argv: list[str] | None = None) -> int:
             report["gpu_bench"] = h.gpu_passes_bench(seconds=2.0)
 
             report["captures"]["rt_off"] = _capture_mode(
-                h, manifest_path, base_toml, {"rt_enabled": "false"}, "rt_off", out_dir,
+                h, manifest_path, base_toml,
+                {
+                    "rt_reflections_mode": '"Off"',
+                    "rt_shadows_mode": '"Off"',
+                    "rt_gi_mode": '"Off"',
+                    "rt_refraction": "false",
+                    "rt_block_lights": '"Off"',
+                },
+                "rt_off", out_dir,
                 [DAY_SCENE, WATER_ENTITY_SCENE, LIGHTS_SCENE],
             )
             report["captures"]["gi_off"] = _capture_mode(
