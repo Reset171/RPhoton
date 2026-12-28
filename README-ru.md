@@ -64,7 +64,7 @@
 ## Структура репозитория
 
 - `pack/`: пакет шейдера Horizon Shader API 0.2 (`horizon-shaders.toml`, WGSL-модули, текстуры и LUT, `LICENSE`, `README.md`).
-- `lang/`: словари `en_us.json` и `ru_ru.json` с полным совпадением ключей (`342` ключа).
+- `lang/`: словари `en_us.json` и `ru_ru.json` с полным совпадением ключей (`340` ключей).
 - `docs/`: полный отчёт по GPU и FPS ([`BENCHMARKS-ru.md`](docs/BENCHMARKS-ru.md)).
 - `tools/build/`: конвертер ресурсов из оригинального Photon (`convert_assets.py`), сборщик EN/RU `.hshader` с установкой в инстанс (`package.py`) и предполётные проверки (`pr_ready.py`).
 - `tools/parity/`: прямые GPU-тесты `GLSL` оригинала против `WGSL` порта (`wgpu` + `glslc`).

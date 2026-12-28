@@ -39,7 +39,7 @@ CASES: list[tuple[str, dict[str, str], float]] = [
     ("profile_high_default", {}, 0.0),
     ("profile_low", {"profile": '"Low"'}, 0.5),
     ("profile_medium", {"profile": '"Medium"'}, 0.5),
-    ("profile_ultra", {"profile": '"Ultra"'}, 0.1),
+    ("profile_ultra", {"profile": '"Ultra"'}, 0.005),
     ("tonemap_aces_full", {"tonemap_mode": '"ACES Full"'}, 1.0),
     ("tonemap_uncharted2", {"tonemap_mode": '"Uncharted 2"'}, 1.0),
     ("auto_exposure_histogram", {"auto_exposure_mode": '"Histogram"'}, 0.25),
@@ -97,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
             width=args.width,
             height=args.height,
             still=True,
+            ray_tracing=False,
         ) as h:
             build_calibration_gallery(h)
             for label, opts, min_mae in cases:
